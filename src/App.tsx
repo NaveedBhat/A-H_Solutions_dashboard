@@ -239,7 +239,11 @@ function Workspace({ user, staff }: { user: User; staff: PortalSession }) {
   const employeeSearchKey = JSON.stringify([employeePath, query.trim(), employeeRevision]);
   const employeeSearchPage = additionalEmployees?.key === employeeSearchKey ? additionalEmployees : null;
   const [offerRevision, setOfferRevision] = useState(0);
-  const offerSearch = useSearch<Offer>(user, '/offers', section === 'offers' && !new URLSearchParams(sectionQuery).get('queue') ? query : '', false, offerRevision);
+  const offerParams = new URLSearchParams(sectionQuery);
+  const isOfferQueue = offerParams.get('queue') === 'review';
+  const voidedOffers = section === 'offers' && !isOfferQueue && ['voided', 'cleanup'].includes(offerParams.get('view') ?? '');
+  const offersPath = voidedOffers ? '/offers?view=voided' : '/offers?view=current';
+  const offerSearch = useSearch<Offer>(user, offersPath, section === 'offers' && !isOfferQueue ? query : '', false, offerRevision);
 
   useEffect(() => {
     let accepted = window.location.hash;
@@ -277,13 +281,13 @@ function Workspace({ user, staff }: { user: User; staff: PortalSession }) {
       const none = { items: [], next: null };
       const quiet = <T,>(task: Promise<T>, fallback: T) => task.catch(failure => { if (/coming soon/i.test((failure as Error).message)) return fallback; throw failure; });
       const [employeeResults, offerResults, reviewResults] = await Promise.all([
-        quiet(api<PageResult<Employee>>(user, '/employees'), none as PageResult<Employee>), quiet(api<PageResult<Offer>>(user, '/offers'), none as PageResult<Offer>),
+        quiet(api<PageResult<Employee>>(user, '/employees'), none as PageResult<Employee>), quiet(api<PageResult<Offer>>(user, offersPath), none as PageResult<Offer>),
         quiet(api<PageResult<Offer>>(user, '/offers?queue=review'), none as PageResult<Offer>),
       ]);
-      setEmployees(employeeResults); setEmployeeRevision(value => value + 1); setOffers(offerResults); setReview(reviewResults.items);
+      setEmployees(employeeResults); setEmployeeRevision(value => value + 1); setOffers(offerResults); setReview(reviewResults.items); setOfferRevision(value => value + 1);
     } catch (failure) { setError((failure as Error).message); }
     finally { setLoading(false); }
-  }, [user, canRead]);
+  }, [user, canRead, offersPath]);
   useEffect(() => { void reload(); }, [reload]);
   useEffect(() => {
     setPdf(null);
@@ -331,7 +335,7 @@ function Workspace({ user, staff }: { user: User; staff: PortalSession }) {
     const cursor = kind === 'employees' ? employees.next : offers.next;
     if (!cursor) return;
     await run(async () => {
-      const path = `/${kind}?cursor=${encodeURIComponent(cursor)}`;
+      const path = `${kind === 'offers' ? offersPath + '&' : '/employees?'}cursor=${encodeURIComponent(cursor)}`;
       if (kind === 'employees') {
         const result = await api<PageResult<Employee>>(user, path);
         setEmployees(previous => ({ items: [...previous.items, ...result.items], next: result.next }));
@@ -359,8 +363,9 @@ function Workspace({ user, staff }: { user: User; staff: PortalSession }) {
   const title = allLinks.find(([key]) => key === section)?.[1] ?? 'Overview';
   const localEmployees = employees.items.filter(employee => `${employee.name} ${employee.code} ${employee.title} ${employee.project} ${employee.manager}`.toLowerCase().includes(query.toLowerCase()));
   const initialTemplateDoc = new URLSearchParams(sectionQuery).get('doc') === 'agreement' ? 'agreement' : 'offer';
-  const isOfferQueue = new URLSearchParams(sectionQuery).get('queue') === 'review';
-  const localOffers = (isOfferQueue ? review : offers.items).filter(offer => `${offer.employee.name} ${offer.employee.code} ${offerStatus[offer.state]}`.toLowerCase().includes(query.toLowerCase()));
+  const localOffers = (isOfferQueue ? review : offers.items).filter(offer =>
+    Boolean(offer.voidedAt) === voidedOffers &&
+    `${offer.employee.name} ${offer.employee.code} ${offerStatus[offer.state]}`.toLowerCase().includes(query.toLowerCase()));
   const filteredEmployees = employeeSearch
     ? [...(employeeSearch.items ?? []), ...(employeeSearchPage?.items ?? [])]
     : localEmployees;
@@ -491,14 +496,24 @@ function Workspace({ user, staff }: { user: User; staff: PortalSession }) {
         </>}
         {section === 'offers' && canRead && !isSoon('offers') && <>
           <header className="offer-center-header">
-            <div><h1>Offer Letters Center</h1><p>Create offer letters, preview documents, and download PDFs.</p></div>
+            <div><h1>{voidedOffers ? 'Voided offer history' : 'Offer Letters Center'}</h1>
+              <p>{voidedOffers
+                ? 'Cancelled letters are kept here for reference.' : 'Create offer letters, preview documents, and download PDFs.'}</p></div>
             <div className="offer-center-controls">
-              <label className="search"><Search size={16}/><input aria-label="Search offers" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search employee or ID"/></label>
               <ReportButton user={user} report="offers"/>
-              <button className="button primary" onClick={() => { setOfferEmployee(null); setCreateOffer(true); setSelected(null); }}><Plus size={16}/> New offer letter</button>
+              {!voidedOffers && <button className="button primary" onClick={() => { setOfferEmployee(null); setCreateOffer(true); setSelected(null); }}><Plus size={16}/> New offer letter</button>}
             </div>
           </header>
-          {createOffer && <form onSubmit={draft} className="record-form"><h2>Draft an offer letter</h2><div className="form-grid">
+          <div className="offer-register-toolbar">
+            <nav className="offer-register-views" aria-label="Offer register views">
+              <a href="#offers" aria-current={!voidedOffers && !isOfferQueue ? 'page' : undefined}><FileText size={16} aria-hidden="true"/> Current offers</a>
+              <a href="#offers?view=voided" aria-current={voidedOffers ? 'page' : undefined}><History size={16} aria-hidden="true"/> Voided history</a>
+            </nav>
+            <div className="offer-register-tools">
+              <label className="search"><Search size={16}/><input aria-label="Search offers" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search employee or ID"/></label>
+            </div>
+          </div>
+          {createOffer && !voidedOffers && <form onSubmit={draft} className="record-form"><h2>Draft an offer letter</h2><div className="form-grid">
             <label>Employee{offerEmployee ? <><input type="hidden" name="employeeId" value={offerEmployee.id}/><input readOnly value={offerEmployee.name + ' · ' + offerEmployee.code}/></> : <EmployeePicker user={user} name="employeeId"/>}</label>
             <label>Letter date<input name="letterDate" type="date" required defaultValue={offerEmployee ? offerIssueDate : businessDate()}/></label>
           </div>
@@ -527,7 +542,10 @@ function Workspace({ user, staff }: { user: User; staff: PortalSession }) {
                   </dl>
                   <div className="actions">
                     <button className="button offer-card-open" onClick={() => setSelected(offer)}><FileText size={16}/> Open offer letter</button>
-                    {staff.role === 'admin' && offer.voidedAt &&
+                    {staff.role === 'admin' && offer.state === 'draft' && !offer.localReference &&
+                      <button type="button" className="button" aria-label={'Discard draft offer for ' + employee.name} disabled={busy}
+                        onClick={() => del.ask({ type: 'offers', id: offer.id, name: employee.name, discardDraft: true })}><Trash2 size={16} aria-hidden="true"/> Discard</button>}
+                    {voidedOffers && staff.role === 'admin' && offer.voidedAt &&
                       <button type="button" className="icon-button delete-action" title="Delete offer letter" aria-label={'Delete offer letter for ' + employee.name} disabled={busy}
                         onClick={() => del.ask({ type: 'offers', id: offer.id, name: employee.name })}><Trash2 size={17} aria-hidden="true"/></button>}
                   </div>
@@ -536,11 +554,12 @@ function Workspace({ user, staff }: { user: User; staff: PortalSession }) {
             </div>}
             {!filteredOffers.length && !loading && (query.trim()
               ? <Empty icon={Search} title={`No offer letters match “${query.trim()}”`} hint="Check the spelling, or search by employee ID."><button className="button" onClick={() => setQuery('')}>Clear search</button></Empty>
+              : voidedOffers ? <Empty icon={FileText} title="No voided offer letters" hint="Voided letters appear here."/>
               : isOfferQueue ? <Empty icon={FileText} title="No offer letters are waiting" hint="Everything has been reviewed."/>
                 : <Empty icon={FileText} title="No offer letters yet" hint="Use “New offer letter” to draft the first one."/>)}
             {isOfferQueue && <div className="record-actions"><a href="#offers" className="text-link">View all offers</a></div>}
             {offerSearch?.more && <p className="empty">Showing the first matches. Type more of the name or code to narrow them.</p>}
-            {!offerSearch && !isOfferQueue && offers.next && <button className="button more" disabled={busy} onClick={() => void loadMore('offers')}>Load more</button>}
+            {!loading && !offerSearch && !isOfferQueue && offers.next && <button className="button more" disabled={busy} onClick={() => void loadMore('offers')}>Load more</button>}
           </section>
         </>}
         {section === 'letterhead' && !isSoon(section) && (['admin', 'hr'].includes(staff.role)
@@ -553,9 +572,10 @@ function Workspace({ user, staff }: { user: User; staff: PortalSession }) {
           : <p role="alert" className="error">Only administrators can manage staff access.</p>)}
         {section === 'reports' && !isSoon(section) && canReadModule('reports', staff.role, staff.uid) &&
           <FieldReports key={sectionQuery} user={user} staff={staff} queue={new URLSearchParams(sectionQuery).get('states') ?? ''}/>}
-        {isModule(section) && section !== 'reports' && !isSoon(section) && <ModuleRegister key={section + sectionQuery} module={section === 'government' && sectionQuery !== 'records=1' && canReadModule('agreements', staff.role) ? 'agreements' : section} governmentOnly={section === 'government' && sectionQuery !== 'records=1' && canReadModule('agreements', staff.role)} user={user} staff={staff} openNewProject={section === 'projects' && new URLSearchParams(sectionQuery).get('new') === '1'} queue={new URLSearchParams(sectionQuery).get('states') ?? ''}/>}
+        {isModule(section) && section !== 'reports' && !isSoon(section) && <ModuleRegister key={section + sectionQuery} module={section === 'government' && sectionQuery !== 'records=1' && canReadModule('agreements', staff.role) ? 'agreements' : section} governmentOnly={section === 'government' && sectionQuery !== 'records=1' && canReadModule('agreements', staff.role)} user={user} staff={staff} openNewProject={section === 'projects' && new URLSearchParams(sectionQuery).get('new') === '1'} queue={new URLSearchParams(sectionQuery).get('states') ?? ''} agreementHistory={new URLSearchParams(sectionQuery).get('view') === 'voided'}/>}
         {archived && <ModuleDocument user={user} staff={staff} record={archived} onClose={() => setArchived(null)}/>}
-        {selected && <DocumentViewer key={selected.id + (selected.voidedAt ?? '')} offer={selected} staff={staff} pdf={pdf} busy={busy} error={error} onClose={() => setSelected(null)} onAction={name => void action(selected, name)} onRevision={(name, reason) => void run(async () => {
+        {selected && <DocumentViewer key={selected.id + (selected.voidedAt ?? '')} offer={selected} staff={staff} pdf={pdf} busy={busy} error={error} onClose={() => setSelected(null)} onAction={name => void action(selected, name)}
+          onDiscardDraft={() => del.ask({ type: 'offers', id: selected.id, name: selected.employee.name, discardDraft: true })} onRevision={(name, reason) => void run(async () => {
           const result = await api<Offer | { discarded: true }>(user, '/offers/' + selected.id + '/revision', { action: name, reason });
           setSelected('discarded' in result ? null : result);
           await reload();
@@ -642,8 +662,8 @@ function EmployeeProfileCard({ user, employee, onOpen, onOpenArchive, onPrepareO
   </section>;
 }
 
-function DocumentViewer({ offer, staff, pdf, busy, error, onClose, onAction, onRevision }: {
-  offer: Offer; staff: Staff; pdf: string | null; busy: boolean; error: string; onClose: () => void; onAction: (name: OfferAction) => void; onRevision: (action: RevisionAction, reason: string) => void;
+function DocumentViewer({ offer, staff, pdf, busy, error, onClose, onAction, onDiscardDraft, onRevision }: {
+  offer: Offer; staff: Staff; pdf: string | null; busy: boolean; error: string; onClose: () => void; onAction: (name: OfferAction) => void; onDiscardDraft: () => void; onRevision: (action: RevisionAction, reason: string) => void;
 }) {
   const [dialog, setDialog] = useState<HTMLDialogElement | null>(null);
   useEffect(() => { if (dialog && !dialog.open) dialog.showModal(); }, [dialog]);
@@ -654,7 +674,10 @@ function DocumentViewer({ offer, staff, pdf, busy, error, onClose, onAction, onR
     {pdf ? <iframe src={pdf + '#view=FitH'} title={offer.state === 'issued' ? 'Issued PDF' : 'Draft PDF preview'}/> : !error && <div className="offer-preview-progress" role="status"><span className="offer-preview-spinner" aria-hidden="true"/><span>Loading PDF preview</span></div>}
     {(offer.voidReason || offer.revisionReason) && <p className="detail-alert">{offer.voidReason ? 'Void reason' : 'Revision reason'} · {offer.voidReason ?? offer.revisionReason}</p>}
     {pdf && <div className="viewer-bar">
-      {!offer.localReference && (offer.state === 'issued' || offer.state === 'draft' || offer.state === 'review') && staff.role === 'admin' && <DocumentRevision record={offer} busy={busy} onSubmit={onRevision}/>}
+      {!offer.localReference && staff.role === 'admin' && offer.state === 'draft' && <div className="record-actions">
+        <button type="button" className="button" disabled={busy} onClick={onDiscardDraft}>Discard</button>
+      </div>}
+      {!offer.localReference && (offer.state === 'issued' || offer.state === 'review') && staff.role === 'admin' && <DocumentRevision record={offer} busy={busy} onSubmit={onRevision}/>}
       <footer className="viewer-footer">
         <a className="button" href={pdf} download={`AH-Offer-${offer.employee.code}-${offer.id.slice(0, 8)}.pdf`}>Download PDF</a>
         {!offer.localReference && offer.state !== 'issued' && actions.filter(([name]) => nextOfferState(offer.state, name, staff.role)).map(([name, label]) =>

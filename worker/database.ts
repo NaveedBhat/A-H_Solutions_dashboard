@@ -117,19 +117,22 @@ export function database(env: Env) {
       AND COALESCE(json_extract(snapshot, '$.title'), '') = 'Sample ' || lower(substr(json_extract(snapshot, '$.input.employeeId'), 6))
     )` : '';
 
-  async function list<T>(collection: string, cursor: string | null = null, options: { state?: string; position?: string; size?: number; search?: string | null; employeeFilters?: { model: string | null; status: string | null } } = {}) {
+  const voidedCondition = (voided: boolean) => "json_extract(snapshot, '$.voidedAt') IS " + (voided ? 'NOT NULL' : 'NULL');
+
+  async function list<T>(collection: string, cursor: string | null = null, options: { state?: string; position?: string; size?: number; search?: string | null; voided?: boolean; employeeFilters?: { model: string | null; status: string | null } } = {}) {
     const size = options.size ?? PAGE;
     const [at, after] = cursor ? cursor.split('|') : [];
     const state = options.state ? ' AND workflow_state = ?' : '';
     const keyset = cursor && at !== undefined && after !== undefined ? ' AND (sort_at < ? OR (sort_at = ? AND id < ?))' : '';
     const match = searchClause(options.search, collection, options.employeeFilters !== undefined);
     const position = options.position ? " AND json_extract(snapshot, '$.input.position') = ?" : '';
+    const voidedFilter = options.voided === undefined ? '' : ' AND ' + voidedCondition(options.voided);
     const { model, status } = options.employeeFilters ?? {};
     const employeeFilter = (model ? " AND json_extract(snapshot, '$.compensation.model') = ?" : '')
       + (status ? " AND json_extract(snapshot, '$.status') = ?" : '');
     const values: unknown[] = [collection, ...(options.state ? [options.state] : []), ...(keyset ? [at, at, after] : []), ...match.values, ...(options.position ? [options.position] : []), ...(model ? [model] : []), ...(status ? [status] : []), size + 1];
     const rows = await run<Row & { sort_at: string; id: string }>(
-      `SELECT snapshot, rev, sort_at, id FROM records WHERE collection = ?${state}${keyset}${match.sql}${position}${employeeFilter}${employeeDemoFilter(collection)}${offerDemoFilter(collection)}${experienceDemoFilter(collection)}${payslipDemoFilter(collection)}${performanceDemoFilter(collection)}${agreementRegisterFilter(collection)}${projectRegisterFilter(collection)} ORDER BY sort_at DESC, id DESC LIMIT ?`, ...values);
+      `SELECT snapshot, rev, sort_at, id FROM records WHERE collection = ?${state}${keyset}${match.sql}${position}${voidedFilter}${employeeFilter}${employeeDemoFilter(collection)}${offerDemoFilter(collection)}${experienceDemoFilter(collection)}${payslipDemoFilter(collection)}${performanceDemoFilter(collection)}${agreementRegisterFilter(collection)}${projectRegisterFilter(collection)} ORDER BY sort_at DESC, id DESC LIMIT ?`, ...values);
     const page = rows.slice(0, size);
     const last = page.at(-1);
     return { items: page.map(row => parse<T>(row)), next: rows.length > size && last ? `${last.sort_at}|${last.id}` : null };
@@ -184,10 +187,11 @@ export function database(env: Env) {
   }
 
   /** Register search by state, project and date range, done by the database instead of in memory. */
-  async function find<T>(collection: string, filter: { states?: string[]; position?: string; project?: string | null; from?: string | null; to?: string | null; search?: string | null }) {
+  async function find<T>(collection: string, filter: { voided?: boolean; states?: string[]; position?: string; project?: string | null; from?: string | null; to?: string | null; search?: string | null }) {
     const where = ['collection = ?'];
     const values: unknown[] = [collection];
     if (filter.states?.length) { where.push(`workflow_state IN (${marks(filter.states.length)})`); values.push(...filter.states); }
+    if (filter.voided !== undefined) where.push(voidedCondition(filter.voided));
     if (filter.project) { where.push('project_scope = ?'); values.push(filter.project); }
     if (filter.from) { where.push('record_date >= ?'); values.push(filter.from); }
     if (filter.to) { where.push('record_date <= ?'); values.push(filter.to); }

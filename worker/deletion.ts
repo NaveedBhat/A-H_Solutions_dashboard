@@ -9,7 +9,7 @@ import { payrollWrite } from './payrollRuns';
 
 /** The fields of any stored record that deleting it has to look at. */
 type Stored = {
-  id: string; objectKey?: string; replacesId?: string; replacementId?: string; supersededAt?: string; voidedAt?: string;
+  id: string; state?: string; objectKey?: string; replacesId?: string; replacementId?: string; supersededAt?: string; voidedAt?: string;
   localReference?: boolean; accountUid?: string; attendanceClockOpen?: boolean; updatedAt?: string;
   input?: { period?: string; employeeId?: string };
   title?: string; name?: string; employee?: { name?: string };
@@ -38,7 +38,7 @@ async function deleteFiles(env: Env, keys: string[]) {
 export async function deleteApi(request: Request, env: Env, staff: Staff) {
   if (request.method !== 'POST') throw new HttpError(405, 'Method is unavailable.');
   if (staff.role !== 'admin') throw new HttpError(403, 'Only administrators can delete records.');
-  const { type, id } = deleteRequestSchema.parse(await body(request));
+  const { type, id, discardDraft } = deleteRequestSchema.parse(await body(request));
   if (heldSections(env).includes(type)) throw new HttpError(403, 'This section is coming soon.');
 
   const db = database(env);
@@ -53,7 +53,11 @@ export async function deleteApi(request: Request, env: Env, staff: Staff) {
   const after: D1PreparedStatement[] = [];
   const summary: { removedRecords?: number } = {};
 
-  if ((type === 'offers' || type === 'agreements') && !record.voidedAt) {
+  if (discardDraft) {
+    if ((type !== 'offers' && type !== 'agreements') || record.state !== 'draft' || record.localReference) {
+      throw new HttpError(409, 'Only offer letters and agreements that are still drafts can be permanently discarded.');
+    }
+  } else if ((type === 'offers' || type === 'agreements') && !record.voidedAt) {
     throw new HttpError(409, 'Void this document before permanently deleting it. Use Discard for a draft.');
   }
 

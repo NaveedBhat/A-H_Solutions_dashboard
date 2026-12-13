@@ -209,8 +209,8 @@ test('Activity log entries older than 30 days are deleted from the database, new
 });
 
 const admin = { uid: 'admin', displayName: 'Admin', role: 'admin' as const, active: true, projectIds: [] };
-const removeRecord = (env: Env, type: string, id: string) => deleteApi(new Request('https://portal.test/api/delete', {
-  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type, id }),
+const removeRecord = (env: Env, type: string, id: string, discardDraft?: true) => deleteApi(new Request('https://portal.test/api/delete', {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type, id, discardDraft }),
 }), env, admin);
 
 test('employee deletion rolls back when payroll locks immediately before it commits', async () => {
@@ -252,6 +252,60 @@ test('permanent document deletion requires a void and a project with agreement h
   assert.equal((await removeRecord(env, 'projects', 'unused')).status, 200);
   assert.equal((await removeRecord(env, 'offers', 'voided')).status, 200);
   assert.equal(await db.get('portalOffers', 'voided'), null);
+});
+
+test('permanent draft discard removes the row without making a discarded copy', async () => {
+  const { env, sqlite } = stand_in();
+  const db = database(env);
+  await db.commit([
+    { collection: 'portalOffers', id: 'draft', data: { id: 'draft', state: 'draft' } },
+    { collection: 'portalOffers', id: 'review', data: { id: 'review', state: 'review' } },
+  ]);
+  await assert.rejects(removeRecord(env, 'offers', 'review', true), { status: 409 });
+  assert.equal((await removeRecord(env, 'offers', 'draft', true)).status, 200);
+  assert.equal(await db.get('portalOffers', 'draft'), null);
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS total FROM records WHERE collection = 'portalDiscarded'").get()?.total, 0);
+  assert.equal((await db.auditPage()).items[0]?.recordId, 'draft');
+});
+
+test('agreement history is separate from current agreements and supports permanent removal', async () => {
+  const { env, sqlite } = stand_in();
+  const db = database(env);
+  const collection = 'portal_agreements';
+  await db.commit([
+    { collection, id: 'draft', data: { id: 'draft', state: 'draft' } },
+    { collection, id: 'issued', data: { id: 'issued', state: 'issued' } },
+    { collection, id: 'voided', data: { id: 'voided', state: 'issued', voidedAt: '2026-12-13' } },
+  ]);
+  assert.equal((await db.list(collection, null, { voided: false })).items.length, 2);
+  assert.deepEqual((await db.list<{ id: string }>(collection, null, { voided: true })).items.map(item => item.id), ['voided']);
+  await assert.rejects(removeRecord(env, 'agreements', 'issued', true), { status: 409 });
+  await assert.rejects(removeRecord(env, 'agreements', 'issued'), { status: 409 });
+  assert.equal((await removeRecord(env, 'agreements', 'draft', true)).status, 200);
+  assert.equal((await removeRecord(env, 'agreements', 'voided')).status, 200);
+  assert.equal(await db.get(collection, 'draft'), null);
+  assert.equal(await db.get(collection, 'voided'), null);
+  assert.ok(await db.get(collection, 'issued'));
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS total FROM records WHERE collection = 'portalDiscarded'").get()?.total, 0);
+});
+
+test('offer history and the current register are filtered before pagination and search', async () => {
+  const { env } = stand_in();
+  const db = database(env);
+  await db.commit(['current-one', 'current-two', 'voided'].map((id, index) => ({
+    collection: 'portalOffers', id,
+    data: {
+      id, state: 'issued', employee: { name: 'Example Employee' }, updatedAt: `2026-12-1${index}T00:00:00Z`,
+      ...(id === 'voided' ? { voidedAt: '2026-12-13T00:00:00Z' } : {}),
+    },
+  })));
+  const first = await db.list<{ id: string }>('portalOffers', null, { voided: false, size: 1, search: 'Example' });
+  assert.deepEqual(first.items.map(offer => offer.id), ['current-two']);
+  assert.ok(first.next);
+  const second = await db.list<{ id: string }>('portalOffers', first.next, { voided: false, size: 1 });
+  assert.deepEqual(second.items.map(offer => offer.id), ['current-one']);
+  const history = await db.list<{ id: string }>('portalOffers', null, { voided: true, search: 'Example' });
+  assert.deepEqual(history.items.map(offer => offer.id), ['voided']);
 });
 
 import { crc32 as nodeCrc32 } from 'node:zlib';

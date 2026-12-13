@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Archive, ArrowUpRight, CalendarCheck, CircleCheck, Download, FilePenLine, FileText, Plus, Pencil, Search, Trash2, X } from 'lucide-react';
+import { Archive, ArrowUpRight, CalendarCheck, CircleCheck, Download, FilePenLine, FileText, History, Plus, Pencil, Search, Trash2, X } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { documentStatus, formatMoney, type OfferAction, type Staff } from '../shared/domain';
 import type { AgreementEmployee } from './AgreementForm';
@@ -26,7 +26,7 @@ const emptyOptions = { employees: [], projects: [] };
 const formatAttendanceDate = (date: string) => new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(date + 'T00:00:00Z'));
 const statusBadge = (state: ModuleRecord['state']) => <span className={'status ' + state}>{moduleStateLabels[state]}</span>;
 
-export function ModuleRegister({ module, user, staff, queue, openNewProject = false, governmentOnly = false }: { module: ModuleKey; user: User; staff: Staff; queue: string; openNewProject?: boolean; governmentOnly?: boolean }) {
+export function ModuleRegister({ module, user, staff, queue, openNewProject = false, governmentOnly = false, agreementHistory = false }: { module: ModuleKey; user: User; staff: Staff; queue: string; openNewProject?: boolean; governmentOnly?: boolean; agreementHistory?: boolean }) {
   const config = moduleCatalog[module];
   const agreementRegistry = module === 'agreements';
   const projects = module === 'projects';
@@ -58,10 +58,13 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
   const path = '/modules/' + module;
   const selectedStates = credentials ? accountStatus : queue;
   const states = selectedStates ? 'states=' + encodeURIComponent(selectedStates) : '';
-  const searchParams = [filters, states].filter(Boolean).join('&');
+  const agreementPath = governmentOnly ? '#government' : '#agreements';
+  const agreementView = agreementRegistry ? 'view=' + (agreementHistory ? 'voided' : 'current') : '';
+  const searchParams = [filters, states, agreementView].filter(Boolean).join('&');
   const listPath = searchParams ? path + '?' + searchParams : path;
   const filterable = ['attendance', 'reports'].includes(module);
-  const searched = useSearch<ModuleRecord>(user, listPath, allowed ? search : '');
+  const [searchRevision, setSearchRevision] = useState(0);
+  const searched = useSearch<ModuleRecord>(user, listPath, allowed ? search : '', false, searchRevision);
 
   useEffect(() => {
     if (!allowed || (isFieldLeader(staff) || (!filterable && !projects && !showExperienceForm && !governmentOnly))) return;
@@ -136,7 +139,7 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
     setRemovedRecords(previous => new Set([...previous, target.id]));
     setData(previous => ({ ...previous, items: previous.items.filter(item => item.id !== target.id) }));
     if (selected?.id === target.id) { setSelected(null); setForm(null); }
-    setNotice('Deleted permanently.');
+    setNotice(target.discardDraft ? 'Draft discarded permanently.' : 'Deleted permanently.');
   });
   const askDelete = (record: ModuleRecord) => del.ask({ type: module, id: record.id, name: record.title });
 
@@ -281,6 +284,7 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
         return;
       }
       upsert(result);
+      if (agreementRegistry && action === 'void') setSearchRevision(value => value + 1);
       setNotice(action === 'void' ? 'Document voided. The original PDF remains in the archive.' : 'Linked document opened.');
     });
   }
@@ -305,7 +309,7 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
     : data.items.filter(matchesText);
   const filtered = base.filter(record => {
     const date = 'date' in record.input ? record.input.date : '';
-    return !removedRecords.has(record.id) && (!activeFilters.has('project') || record.projectId === activeFilters.get('project'))
+    return (!agreementRegistry || Boolean(record.voidedAt) === agreementHistory) && !removedRecords.has(record.id) && (!activeFilters.has('project') || record.projectId === activeFilters.get('project'))
       && (!activeFilters.has('from') || date >= activeFilters.get('from')!)
       && (!activeFilters.has('to') || date <= activeFilters.get('to')!)
       && (!activeFilters.has('position') || (record as ModuleRecord<'agreements'>).input.position === activeFilters.get('position'))
@@ -397,7 +401,7 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
       aria-labelledby="module-register-heading">
       <header className="panel-title"><div>
         <h2 id="module-register-heading">{agreementRegistry ? (governmentOnly ? 'Government Projects Agreements Registry' : 'Saved Agreements Registry') : experience ? 'Issued Experience Certificates' : payslips ? 'Issued Payslips Ledger' : credentials ? 'Provisioned TL & ASM Accounts' : performance ? 'Performance Benchmarks' : attendance ? 'Attendance Log (' + filtered.length + (data.next ? '+' : '') + ')' : config.title + ' register'}</h2>
-        {agreementRegistry && <p>{governmentOnly ? 'Drafts and issued government agreements' : 'Drafts and issued agreements'}</p>}
+        {agreementRegistry && <p>{agreementHistory ? 'Cancelled agreements kept for reference' : governmentOnly ? 'Drafts and issued government agreements' : 'Drafts and issued agreements'}</p>}
       </div><div className={agreementRegistry ? "agreement-filters" : credentials ? "credentials-filters" : "actions"}>
         {attendance ? <label className="attendance-filter">Filter date<input type="date" value={activeFilters.get('from') ?? ''}
           onChange={event => {
@@ -414,6 +418,12 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
           <option value="">All Roles</option>{agreementRoles.map(role => <option key={role}>{role}</option>)}
         </select>}
       </div></header>
+      {agreementRegistry && <div className="offer-register-toolbar">
+        <nav className="offer-register-views" aria-label="Agreement register views">
+          <a href={agreementPath} aria-current={!agreementHistory && !queue ? 'page' : undefined}><FileText size={16} aria-hidden="true"/> Current agreements</a>
+          <a href={agreementPath + '?view=voided'} aria-current={agreementHistory ? 'page' : undefined}><History size={16} aria-hidden="true"/> Voided history</a>
+        </nav>
+      </div>}
       {queue && !projects && <div className="record-actions"><span>Showing records awaiting action</span><a className="text-link" href={'#' + module}>View all records</a></div>}
       {filterable && !attendance && <form key={filters} className="record-actions" onSubmit={event => {
         event.preventDefault();
@@ -437,7 +447,9 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
             const demo = Boolean(record.localReference);
             return <AgreementRegistryRow key={record.id} record={record} demo={demo} busy={busy}
               onView={() => openRecord(record)} onDownload={() => downloadDocument(record, demo)}
-              onDelete={staff.role === 'admin' && record.voidedAt ? () => askDelete(record) : undefined}
+              onDiscard={!demo && staff.role === 'admin' && !agreementHistory && record.state === 'draft'
+                ? () => del.ask({ type: 'agreements', id: record.id, name: record.title, discardDraft: true }) : undefined}
+              onDelete={!demo && staff.role === 'admin' && agreementHistory && record.voidedAt ? () => askDelete(record) : undefined}
               onEdit={canEditAgreement(record) ? () => startForm('edit', record) : undefined}/>;
           })}</tbody>
         </table></div>}

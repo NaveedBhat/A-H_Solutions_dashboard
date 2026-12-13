@@ -44,9 +44,9 @@ function AgreementCompensation({ input }: { input: ModuleRecord<'agreements'>['i
     <small>Fallback {money(input.fallback)}{input.profitShare > 0 ? ' · ' + input.profitShare + '% share' : ''}</small></>;
 }
 
-export function AgreementRegistryRow({ record, busy, demo = false, onView, onEdit, onDownload, onDelete }: {
+export function AgreementRegistryRow({ record, busy, demo = false, onView, onEdit, onDownload, onDelete, onDiscard }: {
   record: ModuleRecord<'agreements'>; busy: boolean; demo?: boolean;
-  onView: () => void; onEdit?: () => void; onDownload: () => void; onDelete?: () => void;
+  onView: () => void; onEdit?: () => void; onDownload: () => void; onDelete?: () => void; onDiscard?: () => void;
 }) {
   const input = record.input;
   const employee = input.particulars ?? agreementParticulars(record.employee);
@@ -76,6 +76,7 @@ export function AgreementRegistryRow({ record, busy, demo = false, onView, onEdi
       <div className="actions">
         <button type="button" className="button" onClick={onView} disabled={busy}>View</button>
         {onEdit && <button type="button" className="icon-button" title="Edit agreement" aria-label={'Edit agreement for ' + record.title} onClick={onEdit} disabled={busy}><Pencil size={15} aria-hidden="true"/></button>}
+        {onDiscard && <button type="button" className="button" aria-label={'Discard draft agreement for ' + record.title} onClick={onDiscard} disabled={busy}><Trash2 size={16} aria-hidden="true"/> Discard</button>}
         {onDelete && <button type="button" className="icon-button delete-action" title="Delete agreement" aria-label={'Delete agreement for ' + record.title} onClick={onDelete} disabled={busy}><Trash2 size={17} aria-hidden="true"/></button>}
         <button type="button" className="icon-button agreement-download" aria-label={'Download agreement for ' + record.title} title="Download PDF" onClick={onDownload} disabled={busy}><Download size={17}/></button>
       </div>

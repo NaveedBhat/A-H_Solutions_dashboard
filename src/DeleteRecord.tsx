@@ -4,7 +4,7 @@ import type { User } from 'firebase/auth';
 import type { DeleteType } from '../shared/domain';
 import { api } from './client';
 
-export type DeleteTarget = { type: DeleteType; id: string; name: string };
+export type DeleteTarget = { type: DeleteType; id: string; name: string; discardDraft?: true };
 
 /** What the person is told will happen, in plain words. Every kind ends with the same warning. */
 const consequences: Record<DeleteType, (name: string) => string> = {
@@ -28,13 +28,13 @@ function DeleteDialog({ target, busy, error, onCancel, onConfirm }: {
   useEffect(() => { const element = dialog.current; if (element && !element.open) element.showModal(); }, []);
   return <dialog ref={dialog} className="delete-dialog" aria-labelledby="delete-dialog-title" aria-describedby="delete-dialog-text"
     onCancel={event => { event.preventDefault(); if (!busy) onCancel(); }}>
-    <h2 id="delete-dialog-title">Delete permanently?</h2>
-    <p id="delete-dialog-text">{consequences[target.type](target.name)}</p>
+    <h2 id="delete-dialog-title">{target.discardDraft ? 'Discard draft permanently?' : 'Delete permanently?'}</h2>
+    <p id="delete-dialog-text">{target.discardDraft ? `The draft ${target.type === 'agreements' ? 'agreement' : 'offer letter'} for ${target.name} will be permanently removed from the database.` : consequences[target.type](target.name)}</p>
     <p className="delete-dialog-warning">This cannot be undone. The Activity log records who deleted it.</p>
     {error && <p className="error" role="alert">{error}</p>}
     <div className="delete-dialog-actions">
       <button type="button" className="button" disabled={busy} onClick={onCancel} autoFocus>Cancel</button>
-      <button type="button" className="button delete-confirm" disabled={busy} onClick={onConfirm}>{busy ? 'Deleting…' : 'Delete permanently'}</button>
+      <button type="button" className="button delete-confirm" disabled={busy} onClick={onConfirm}>{busy ? 'Deleting…' : target.discardDraft ? 'Discard permanently' : 'Delete permanently'}</button>
     </div>
   </dialog>;
 }
@@ -52,7 +52,7 @@ export function useDelete(user: User, onDeleted: (target: DeleteTarget) => void 
     if (!target) return;
     setBusy(true); setError('');
     try {
-      await api(user, '/delete', { type: target.type, id: target.id });
+      await api(user, '/delete', { type: target.type, id: target.id, discardDraft: target.discardDraft });
       close();
       await onDeleted(target);
     } catch (failure) {

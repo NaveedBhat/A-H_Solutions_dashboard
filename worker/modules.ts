@@ -391,12 +391,14 @@ export async function moduleApi(request: Request, env: Env, staff: Staff) {
       if (filters.from && filters.to) ensure(filters.from <= filters.to, 400, 'The start date must precede the end date.');
       const scoped = staff.role === 'field';
       const position = key === 'agreements' ? z.enum(agreementRoles).optional().parse(url.searchParams.get('position') ?? undefined) : undefined;
+      const view = url.searchParams.get('view');
+      const voided = key === 'agreements' ? view === 'voided' ? true : view === 'current' ? false : undefined : undefined;
       const phrase = (url.searchParams.get('q') ?? '').trim().slice(0, 60).toLowerCase();
       if (!scoped && !states.length && !filters.project && !filters.from && !filters.to) {
-        return json(await db.list<ModuleRecord>(collection(key), url.searchParams.get('cursor'), { search: phrase, position }));
+        return json(await db.list<ModuleRecord>(collection(key), url.searchParams.get('cursor'), { search: phrase, position, voided }));
       }
       const items = scoped ? await db.query<ModuleRecord>(collection(key), 'projectScope', await visibleProjects(db, staff))
-        : await db.find<ModuleRecord>(collection(key), { states, project: filters.project, from: filters.from, to: filters.to, search: phrase, position });
+        : await db.find<ModuleRecord>(collection(key), { states, project: filters.project, from: filters.from, to: filters.to, search: phrase, position, voided });
       return json({ next: null, items: items.filter(record => {
         if (key === 'projects' && record.state === 'inactive' && !states.includes('inactive')) return false;
         if (scoped && phrase.length >= 2 && ![record.title, record.employee?.name, record.employee?.code].join(' ').toLowerCase().includes(phrase)) return false;

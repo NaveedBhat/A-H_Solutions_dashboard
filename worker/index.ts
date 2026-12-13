@@ -180,7 +180,10 @@ async function api(request: Request, env: Env) {
         const items = await db.query<Offer>(offersCollection, 'workflowState', offerReviewStates);
         return json({ items: items.sort((a, b) => a.updatedAt.localeCompare(b.updatedAt)), next: null });
       }
-      return json(await db.list<Offer>(offersCollection, url.searchParams.get('cursor'), { search: url.searchParams.get('q') }));
+      const view = url.searchParams.get('view');
+      return json(await db.list<Offer>(offersCollection, url.searchParams.get('cursor'), {
+        search: url.searchParams.get('q'), voided: view === 'current' ? false : view === 'voided' ? true : undefined,
+      }));
     }
     if (request.method === 'POST') {
       const draft = offerDraftSchema.parse(await body(request));

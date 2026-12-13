@@ -31,9 +31,13 @@ export function DocumentRevision({ record, busy, onSubmit }: {
   </div>;
   if (record.voidedAt && record.replacementId) return null;
   return <div className="record-actions">
-    <button className="button" disabled={busy} onClick={() => record.replacementId ? onSubmit('reissue', 'Open linked replacement') : setAction('reissue')}>
+    <button className="button" disabled={busy}
+      title={record.replacementId ? 'Open the replacement already linked to this document.' : 'Create a replacement draft. The original stays in history and is marked superseded when the replacement is issued.'}
+      onClick={() => record.replacementId ? onSubmit('reissue', 'Open linked replacement') : setAction('reissue')}>
       {record.replacementId ? 'Open replacement' : 'Reissue'}
     </button>
-    {!record.voidedAt && <button className="button" disabled={busy} onClick={() => setAction('void')}>Void</button>}
+    {!record.voidedAt && <button className="button" disabled={busy}
+      title="Mark this issued document as cancelled and record the reason. The document stays in history."
+      onClick={() => setAction('void')}>Void</button>}
   </div>;
 }

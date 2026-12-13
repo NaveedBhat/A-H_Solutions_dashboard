@@ -44,6 +44,7 @@ export async function findOrCreateStaffIdentity(env: Env, email: string, display
   if (existing.localId !== uid && !existing.emailVerified) {
     throw new HttpError(409, 'Firebase already has this email. Verify the email address before granting access.');
   }
+  if (existing.localId.startsWith('employee-')) throw new HttpError(409, 'This email is reserved for an employee portal account.');
   return identifier.parse(existing.localId);
 }
 
@@ -73,4 +74,38 @@ export async function provisionFieldIdentity(env: Env, input: ModuleInput<'crede
   if (!users?.some(user => user.localId === uid && user.email?.toLowerCase() === input.email)) {
     throw new HttpError(409, 'This email already belongs to a different Firebase account.');
   }
+}
+
+export async function employeePasswordSetup(env: Env, email: string, name: string, uid: string) {
+  const { root, headers } = await accountsApi(env);
+  const provisioned = await fetch(root, {
+    method: 'POST', headers, signal: AbortSignal.timeout(8000),
+    body: JSON.stringify({ localId: uid, email, displayName: name, password: crypto.randomUUID() + crypto.randomUUID() }),
+  });
+  if (!provisioned.ok) {
+    const failure = await provisioned.json<{ error?: { message?: string } }>().catch(() => null);
+    if (!['EMAIL_EXISTS', 'DUPLICATE_LOCAL_ID'].includes(failure?.error?.message ?? '')) {
+      throw new HttpError(503, 'The employee sign-in account could not be created. Try again.');
+    }
+    const lookup = await fetch(root + ':lookup', {
+      method: 'POST', headers, signal: AbortSignal.timeout(8000), body: JSON.stringify({ localId: [uid] }),
+    });
+    if (!lookup.ok) throw new HttpError(503, 'The sign-in account could not be checked.');
+    const { users } = await lookup.json<{ users?: { localId: string; email?: string; disabled?: boolean }[] }>();
+    if (!users?.some(user => user.localId === uid && user.email?.toLowerCase() === email && !user.disabled)) {
+      throw new HttpError(409, 'This email is unavailable for employee access. Check the employee’s email and existing accounts.');
+    }
+  } else if ((await provisioned.json<{ localId: string }>()).localId !== uid) {
+    throw new HttpError(503, 'The sign-in service returned an unexpected account.');
+  }
+
+  const response = await fetch(root + ':sendOobCode', {
+    method: 'POST', headers, signal: AbortSignal.timeout(8000),
+    body: JSON.stringify({ requestType: 'PASSWORD_RESET', email, returnOobLink: true }),
+  });
+  if (!response.ok) throw new HttpError(503, 'The password setup link could not be created. Try again.');
+  const result = await response.json<{ oobLink?: string }>();
+  const code = result.oobLink && new URL(result.oobLink).searchParams.get('oobCode');
+  if (!code) throw new HttpError(503, 'The sign-in service did not return a password setup code.');
+  return code;
 }

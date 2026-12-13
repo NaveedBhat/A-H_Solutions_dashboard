@@ -1,3 +1,4 @@
+import { EmployeeAccess } from './EmployeeAccess';
 import type { ModuleOptions } from './ModuleForm';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { FirebaseError } from 'firebase/app';
@@ -129,7 +130,7 @@ function Login({ user, message }: { user: User | null; message: string }) {
   </main>;
 }
 
-type PortalSession = Staff & { heldSections?: readonly string[] };
+type PortalSession = Staff & { heldSections?: readonly string[]; employeePortalEnabled?: boolean };
 
 export function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -482,6 +483,7 @@ function Workspace({ user, staff }: { user: User; staff: PortalSession }) {
             {!employeeSearch && employees.next && <button className="button more" disabled={busy} onClick={() => void loadMore('employees')}>Load more</button>}
           </section>
           {profile && !editEmployee && <EmployeeProfileCard key={profile.id} user={user} employee={profile}
+            managePortal={staff.role === 'admin' && staff.employeePortalEnabled}
             onClose={() => setProfile(null)} onEdit={() => setEditEmployee(true)}
             onDelete={staff.role === 'admin' ? () => del.ask({ type: 'employees', id: profile.id, name: profile.name }) : undefined}
             onPrepareOffer={profile.status === 'Active' && !isSoon('offers') ? () => prepareOffer(profile) : undefined}
@@ -586,8 +588,8 @@ function Workspace({ user, staff }: { user: User; staff: PortalSession }) {
   </div>;
 }
 
-function EmployeeProfileCard({ user, employee, onOpen, onOpenArchive, onPrepareOffer, onClose, onEdit, onDelete }: {
-  user: User; employee: Employee; onOpen: (offer: Offer) => void; onOpenArchive: (record: ModuleRecord) => void;
+function EmployeeProfileCard({ user, employee, managePortal, onOpen, onOpenArchive, onPrepareOffer, onClose, onEdit, onDelete }: {
+  user: User; employee: Employee; managePortal?: boolean; onOpen: (offer: Offer) => void; onOpenArchive: (record: ModuleRecord) => void;
   onPrepareOffer?: () => void; onClose: () => void; onEdit: () => void; onDelete?: () => void;
 }) {
   const [archive, setArchive] = useState<{ items: Offer[]; documents: ModuleRecord[] } | null>(null);
@@ -650,6 +652,7 @@ function EmployeeProfileCard({ user, employee, onOpen, onOpenArchive, onPrepareO
         <FileText size={16}/>{issuedOffer ? 'Open Offer Letter' : 'Prepare Offer Letter'}
       </button>}
     </div>
+    {managePortal && <EmployeeAccess user={user} employee={employee}/>}
     <details className="employee-profile-history"><summary>History &amp; Issued Documents</summary>
       <EmployeeHistory user={user} employee={employee}/>
       {error ? <p className="error" role="alert">{error}</p>

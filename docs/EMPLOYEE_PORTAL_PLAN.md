@@ -33,3 +33,11 @@ Add **Employee profile → Attendance & Leave** with the daily timeline, monthly
 - `v1` preserves the deployed dashboard baseline, including the Payroll Snapshot placement.
 - `v2` starts from that baseline and holds the employee portal plan and implementation.
 - Merge `v2` into `main` after pilot acceptance.
+
+## Phase 1 local walkthrough
+
+Open **Employees → employee profile → Employee portal access** as an administrator. Save the employee’s verified work email, then create the invitation link and share it privately. The link lets the employee set a password in `/employee`. After activation, they can sign in there with their work email and recover their password using the reset flow. Firebase manages password setup codes. The dashboard stores the employee account binding and its status.
+
+**Disable access** blocks the employee workspace immediately on the server, including requests from existing sessions. If an email changes or a disabled employee needs a new account, Phase 1 does not offer self-service relinking or reactivation. Keep those cases out of the pilot until the account can be reconciled. The employee workspace currently shows the employee’s basic work profile.
+
+The local demo enables the endpoints. For staging, opt in with `EMPLOYEE_PORTAL_ENABLED=true` and verify the Identity Platform service account can provision users and generate password setup links. Verify recovery email delivery and the password reset destination with the staging Firebase project before inviting real employees.

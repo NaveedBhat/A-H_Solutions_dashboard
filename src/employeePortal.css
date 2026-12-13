@@ -1,0 +1,34 @@
+.employee-portal { min-height: 100dvh; background: #f4f5f3; color: #142738; }
+.employee-portal-header {
+  min-height: 72px;
+  padding: 12px clamp(20px, 5vw, 72px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: #fff;
+  background: #102536;
+}
+.employee-portal-header > div { display: flex; align-items: center; gap: 12px; }
+.employee-portal-header img { border-radius: 50%; background: white; }
+.employee-portal-entry, .employee-portal-workspace { padding: clamp(24px, 7vw, 100px) 16px; }
+.employee-portal-card {
+  margin: auto;
+  max-width: 440px;
+  padding: clamp(20px, 6vw, 38px);
+  background: white;
+  border: 1px solid #d9e1e5;
+  border-radius: 16px;
+}
+.employee-portal-workspace .employee-portal-card { max-width: 720px; }
+.employee-portal-label { color: #705000; font-size: .875rem; font-weight: 700; }
+.employee-portal-card h1 { margin: 6px 0 24px; font-size: clamp(1.75rem, 5vw, 2.5rem); }
+.employee-portal-card form, .employee-portal-card label { display: grid; gap: 10px; }
+.employee-portal-card form { gap: 16px; }
+.employee-portal-card input, .employee-invite-link input { box-sizing: border-box; width: 100%; min-height: 44px; }
+.employee-portal-card form .text-link { justify-self: start; }
+.employee-portal-profile { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 20px; }
+.employee-portal-profile dt { color: #506276; font-size: .875rem; }
+.employee-portal-profile dd { font-weight: 700; margin: 4px 0 0; overflow-wrap: anywhere; }
+.employee-access-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.employee-invite-link { display: grid; gap: 8px; margin-top: 16px; }
+.employee-invite-link .button { justify-self: start; }

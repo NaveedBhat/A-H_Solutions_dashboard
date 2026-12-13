@@ -10,7 +10,7 @@ const staffSchema = z.object({
   projectIds: z.array(identifier), territories: z.array(z.string().min(1).max(120)).optional(), active: z.boolean(),
 });
 
-export async function authenticate(request: Request, env: Env): Promise<Staff | null> {
+export async function authenticatedUid(request: Request, env: Env): Promise<string | null> {
   const token = request.headers.get('Authorization')?.match(/^Bearer (\S+)$/)?.[1];
   if (!token || !env.FIREBASE_PROJECT_ID) return null;
   const emulator = emulatorOrigin(env, 'auth');
@@ -38,8 +38,13 @@ export async function authenticate(request: Request, env: Env): Promise<Staff | 
   } catch {
     return null;
   }
-  if (!identifier.safeParse(uid).success) return null;
-  const record = await database(env).get<Staff>('portalStaff', uid!);
+  return identifier.safeParse(uid).success ? uid! : null;
+}
+
+export async function authenticate(request: Request, env: Env): Promise<Staff | null> {
+  const uid = await authenticatedUid(request, env);
+  if (!uid || uid.startsWith('employee-')) return null;
+  const record = await database(env).get<Staff>('portalStaff', uid);
   const staff = staffSchema.safeParse(record?.data);
   return staff.success && staff.data.active && staff.data.uid === uid ? staff.data : null;
 }

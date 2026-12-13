@@ -1,5 +1,6 @@
+import { employeeAccess, employeePortal } from './employeePortal';
 import { businessDate, employeeSchema, identifier, offerActionSchema, offerDraftSchema, offerReviewStates, type Employee, type Offer } from '../shared/domain';
-import { serverPdf, type Env } from './environment';
+import { employeePortalEnabled, serverPdf, type Env } from './environment';
 import { database, WriteConflict } from './database';
 import { officialPdf, readUpload } from './archive';
 import { loadIssuanceSignature } from './documentBrand';
@@ -30,6 +31,7 @@ function createOfferDraft(employee: Employee, letterDate: string, createdBy: str
 
 async function api(request: Request, env: Env) {
   const url = new URL(request.url);
+  if (url.pathname === '/api/employee-portal/session') return employeePortal(request, env);
   const staff = await authenticate(request, env);
   if (!staff) throw new HttpError(401, 'An active staff account is required.');
   blockIfSoon(env, url.pathname, request.method);
@@ -37,7 +39,9 @@ async function api(request: Request, env: Env) {
   if (systemRoute) return system(request, env, staff, systemRoute[1] ?? '');
   const templateRoute = url.pathname.match(/^\/api\/templates(?:\/(.*))?$/);
   if (templateRoute) return templates(request, env, staff, (templateRoute[1] ?? '').split('/').filter(Boolean));
-  if (url.pathname === '/api/session' && request.method === 'GET') return json({ ...staff, heldSections: heldSections(env), pdfMode: serverPdf(env) ? 'server' : 'browser' });
+  if (url.pathname === '/api/session' && request.method === 'GET') return json({ ...staff, heldSections: heldSections(env), pdfMode: serverPdf(env) ? 'server' : 'browser', employeePortalEnabled: employeePortalEnabled(env) });
+  const employeeAccessRoute = url.pathname.match(/^\/api\/employee-access\/([^/]+)$/);
+  if (employeeAccessRoute) return employeeAccess(request, env, staff, employeeAccessRoute[1]);
   const staffRoute = url.pathname.match(/^\/api\/staff-access(?:\/([^/]+))?$/);
   if (staffRoute) return staffAccess(request, env, staff, staffRoute[1]);
   if (url.pathname === '/api/brand/signature' && request.method === 'GET') {

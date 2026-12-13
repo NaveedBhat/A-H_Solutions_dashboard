@@ -5,10 +5,16 @@ const emulator = import.meta.env.DEV && import.meta.env.VITE_AUTH_EMULATOR;
 export const usesLocalAuth = Boolean(emulator);
 const projectId = import.meta.env.VITE_FIREBASE_PROJECT_ID;
 const apiKey = import.meta.env.VITE_FIREBASE_API_KEY;
-export const auth = projectId && apiKey ? getAuth(initializeApp({
-  projectId, apiKey, authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
-})) : null;
-if (emulator && auth) connectAuthEmulator(auth, emulator, { disableWarnings: true });
+export function portalAuth(name?: string) {
+  if (!projectId || !apiKey) return null;
+  const instance = getAuth(initializeApp({
+    projectId, apiKey, authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+  }, name));
+  if (emulator) connectAuthEmulator(instance, emulator, { disableWarnings: true });
+  return instance;
+}
+
+export const auth = window.location.pathname.replace(/\/$/, '') === '/employee' ? null : portalAuth();
 
 const busy = new Set([502, 503, 504, 522, 524]);
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));

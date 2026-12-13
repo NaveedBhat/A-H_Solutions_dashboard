@@ -9,6 +9,7 @@ export interface Env {
   DIRECTOR_SIGNATURE_KEY?: string;
   /** 'true' builds PDFs on the server (needs the paid Workers plan). Otherwise staff browsers build them. */
   SERVER_PDF?: string;
+  EMPLOYEE_PORTAL_ENABLED?: string;
   DB: D1Database;
   DOCUMENTS: R2Bucket;
   /** Second private bucket holding a copy of every issued PDF, so one accidental deletion is never permanent. */
@@ -28,3 +29,5 @@ export const isLocalDemo = (env: Env) => env.LOCAL_DEMO === 'true' && env.FIREBA
 
 /** Server-side PDFs are used on a paid plan and in the local demo; otherwise the browser builds them and uploads the result. */
 export const serverPdf = (env: Env) => env.SERVER_PDF === 'true' || isLocalDemo(env);
+
+export const employeePortalEnabled = (env: Env) => isLocalDemo(env) || env.EMPLOYEE_PORTAL_ENABLED === 'true';

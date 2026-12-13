@@ -1,3 +1,4 @@
+import { employeeAccessCollection, employeeUid } from './employeePortal';
 import { deleteRequestSchema, type DeleteType, type Staff } from '../shared/domain';
 import type { PayrollRun } from '../shared/modules';
 import { database, WriteConflict, type Write } from './database';
@@ -87,6 +88,10 @@ export async function deleteApi(request: Request, env: Env, staff: Staff) {
       }
     }
   } else if (type === 'employees') {
+    after.push(db.statement(
+      "UPDATE records SET snapshot = json_set(snapshot, '$.state', 'disabled'), rev = rev + 1 WHERE collection = ? AND id = ?",
+      employeeAccessCollection, await employeeUid(id),
+    ));
     const links = await db.employeeLinks(id);
     const periods = new Set(links.filter(link => link.collection === 'portal_payslips' && link.period && !link.voidedAt && !link.replacesId).map(link => link.period!));
     for (const period of periods) {

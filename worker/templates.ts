@@ -68,7 +68,8 @@ export async function templates(request: Request, env: Env, staff: Staff, path: 
   const now = new Date().toISOString();
 
   if (action === 'draft') {
-    const overrides = changedOnly(overridesSchema.parse((await body(request) as { overrides: unknown }).overrides));
+    // A draft carries every changed section in full, and the agreement wording alone is about 24,000 characters, so it needs more room than other forms.
+    const overrides = changedOnly(overridesSchema.parse((await body(request, 131_072) as { overrides: unknown }).overrides));
     const problem = templateProblem(doc.data, overrides);
     if (problem) throw new HttpError(400, problem);
     return json(await save({ ...state, draft: overrides, draftAt: now, draftBy: staff.displayName }, [], 'template-draft'));

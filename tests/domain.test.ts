@@ -132,3 +132,15 @@ test('a new release is recognised by its main script or stylesheet name', () => 
   assert.equal(bundleOf(page('index-erbkmsgX.js') + '<link rel="modulepreload" href="/assets/typefaces-OTHER.js">'), bundleOf(page('index-erbkmsgX.js')));
   assert.equal(bundleOf('<script type="module" src="/src/main.tsx"></script>'), null);
 });
+
+import { body, HttpError } from '../worker/http';
+import { changedOnly, templateSections } from '../documents/templates';
+test('a draft that changes every agreement section is accepted, while ordinary forms stay capped', async () => {
+  const edited = Object.fromEntries(templateSections.filter(section => section.doc === 'agreement')
+    .map(section => [section.id, section.defaults.map((text, index) => index === 0 ? text + ' x' : text)]));
+  const payload = JSON.stringify({ overrides: changedOnly(edited) });
+  assert.ok(payload.length > 16_384, 'the case must be larger than the standard form limit');
+  const send = () => new Request('https://portal.test/api/templates/agreement/draft', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload });
+  await assert.rejects(body(send()), (error: unknown) => error instanceof HttpError && error.status === 413);
+  assert.deepEqual(await body(send(), 131_072), JSON.parse(payload));
+});

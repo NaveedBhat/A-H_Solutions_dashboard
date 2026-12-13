@@ -76,10 +76,10 @@ export const formatMoney = (amount: number) => new Intl.NumberFormat('en-IN', {
   minimumFractionDigits: 2, maximumFractionDigits: 2,
 }).format(amount / 100);
 
-export const businessDate = () => {
+export const businessDate = (date = new Date()) => {
   const parts = new Intl.DateTimeFormat('en', {
     timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
-  }).formatToParts(new Date());
+  }).formatToParts(date);
   const part = (name: string) => parts.find(item => item.type === name)?.value;
   return [part('year'), part('month'), part('day')].join('-');
 };

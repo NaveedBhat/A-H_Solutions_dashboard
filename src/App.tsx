@@ -1,9 +1,10 @@
+import { EmployeePortalSettings } from './EmployeePortalSettings';
 import { EmployeeAccess } from './EmployeeAccess';
 import type { ModuleOptions } from './ModuleForm';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { FirebaseError } from 'firebase/app';
 import { onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, type User } from 'firebase/auth';
-import { ArrowUpRight, BriefcaseBusiness, CalendarCheck, ChartNoAxesCombined, ClipboardList, Eye, EyeOff, FileBadge2, FilePenLine, History, FileSignature, FileText, KeyRound, LayoutDashboard, Landmark, LogOut, Menu, Pencil, Plus, Receipt, UserPlus, Search, ShieldCheck, Trash2, Users, X } from 'lucide-react';
+import { ArrowUpRight, BriefcaseBusiness, CalendarCheck, ChartNoAxesCombined, ClipboardList, Eye, EyeOff, FileBadge2, FilePenLine, History, FileSignature, FileText, KeyRound, LayoutDashboard, Landmark, LogOut, Menu, Pencil, Plus, Receipt, UserPlus, Search, Settings, ShieldCheck, Trash2, Users, X } from 'lucide-react';
 import { type Employee, type Offer, type OfferAction, type Staff, businessDate, compensationSummary, documentStatus, formatMoney, nextOfferState } from '../shared/domain';
 import { api, auth, request, usesLocalAuth, type PageResult } from './client';
 import { finishIssue, pdfBlob } from './pdfClient';
@@ -37,7 +38,7 @@ const groups = [
   { name: 'Workspace', links: [['overview', 'Overview', LayoutDashboard], ['employees', 'Employees', Users], ['projects', 'Projects', BriefcaseBusiness]] },
   { name: 'Documents & Pay', links: [['offers', 'Offer letters', FileText], ['agreements', 'Agreements', FileSignature], ['payslips', 'Payslips', Receipt], ['experience', 'Experience letters', FileBadge2], ['letterhead', 'Official Letterhead', FileText]] },
   { name: 'Operations', links: [['government', 'Government projects', Landmark], ['credentials', 'TL / ASM Credentials', KeyRound], ['attendance', 'Daily attendance', CalendarCheck], ['performance', 'Performance tracking', ChartNoAxesCombined], ['reports', 'Jio Fiber & GPay Reports', ClipboardList]] },
-  { name: 'Administration', links: [['staff-access', 'Staff access', ShieldCheck], ['templates', 'Document wording', FilePenLine], ['audit', 'Activity log', History]] },
+  { name: 'Administration', links: [['settings', 'Settings', Settings], ['staff-access', 'Staff access', ShieldCheck], ['templates', 'Document wording', FilePenLine], ['audit', 'Activity log', History]] },
 ] as const;
 const allLinks = groups.flatMap(group => [...group.links]);
 const ready = new Set(['overview', 'employees', 'offers']);
@@ -389,7 +390,7 @@ function Workspace({ user, staff }: { user: User; staff: PortalSession }) {
       <div className="side-top"><Brand/><button className="icon-button drawer-close" aria-label="Close navigation" onClick={() => setDrawer(false)}><X size={19}/></button></div>
       <nav aria-label="Main sections">{groups.filter(group => group.name !== 'Administration' || staff.role === 'admin').map(group => <div className="nav-group" key={group.name}>
         <p>{group.name}</p>
-        {group.links.filter(([key]) => key === 'letterhead' ? ['admin', 'hr'].includes(staff.role) : !isFieldLeader(staff) || key === 'overview' || (isModule(key) && canReadModule(key, staff.role, staff.uid))).map(([key, name, Icon]) => <a href={`#${key}`} key={key} aria-current={key === section ? 'page' : undefined} onClick={() => setDrawer(false)}><Icon size={17}/><span>{name}</span>{held.includes(key) && <span className="soon-tag" title="Coming soon">Soon</span>}</a>)}
+        {group.links.filter(([key]) => key === 'settings' ? staff.role === 'admin' && staff.employeePortalEnabled : key === 'letterhead' ? ['admin', 'hr'].includes(staff.role) : !isFieldLeader(staff) || key === 'overview' || (isModule(key) && canReadModule(key, staff.role, staff.uid))).map(([key, name, Icon]) => <a href={`#${key}`} key={key} aria-current={key === section ? 'page' : undefined} onClick={() => setDrawer(false)}><Icon size={17}/><span>{name}</span>{held.includes(key) && <span className="soon-tag" title="Coming soon">Soon</span>}</a>)}
       </div>)}</nav>
       <section className="sidebar-account" aria-label="Signed-in account">
         <div><strong>{staff.displayName}</strong><small>{roleNames[staff.role]}</small></div>
@@ -574,6 +575,7 @@ function Workspace({ user, staff }: { user: User; staff: PortalSession }) {
           : <p role="alert" className="error">Only administrators can manage staff access.</p>)}
         {section === 'reports' && !isSoon(section) && canReadModule('reports', staff.role, staff.uid) &&
           <FieldReports key={sectionQuery} user={user} staff={staff} queue={new URLSearchParams(sectionQuery).get('states') ?? ''}/>}
+        {section === 'settings' && (staff.role === 'admin' && staff.employeePortalEnabled ? <EmployeePortalSettings user={user}/> : <p role="alert">Settings are available to administrators when the employee portal is enabled.</p>)}
         {isModule(section) && section !== 'reports' && !isSoon(section) && <ModuleRegister key={section + sectionQuery} module={section === 'government' && sectionQuery !== 'records=1' && canReadModule('agreements', staff.role) ? 'agreements' : section} governmentOnly={section === 'government' && sectionQuery !== 'records=1' && canReadModule('agreements', staff.role)} user={user} staff={staff} openNewProject={section === 'projects' && new URLSearchParams(sectionQuery).get('new') === '1'} queue={new URLSearchParams(sectionQuery).get('states') ?? ''} agreementHistory={new URLSearchParams(sectionQuery).get('view') === 'voided'}/>}
         {archived && <ModuleDocument user={user} staff={staff} record={archived} onClose={() => setArchived(null)}/>}
         {selected && <DocumentViewer key={selected.id + (selected.voidedAt ?? '')} offer={selected} staff={staff} pdf={pdf} busy={busy} error={error} onClose={() => setSelected(null)} onAction={name => void action(selected, name)}

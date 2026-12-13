@@ -1,3 +1,4 @@
+import type { OfficeClockWindow } from './officeClock';
 import type { AttendanceWorkLocation } from './modules';
 
 export type EmployeePortalAccount = {
@@ -23,17 +24,39 @@ export type EmployeeAttendanceDay = {
   status: string;
   review: 'Pending review' | 'Approved' | 'Correction requested';
   checkIn?: string;
+  checkInDate?: string;
+  officeWindow?: OfficeClockWindow;
   checkOut?: string;
   checkOutDate?: string;
   minutes?: number;
+  unpaidBreakMinutes?: number;
   open: boolean;
   workLocation?: AttendanceWorkLocation;
 };
 
 export type EmployeeAttendance = {
   today: string;
+  serverTime: number;
+  officeHours: OfficeHours | null;
   month: string;
   assigned: boolean;
+  checkInOpensAt?: number;
+  checkInClosesAt?: number;
+  checkInLock?: { checkedOutAt: number; opensAt: number };
   days: EmployeeAttendanceDay[];
   current?: EmployeeAttendanceDay;
 };
+
+export const employeePresenceDurations = [5, 15, 30, 60] as const;
+export type EmployeePresenceDuration = typeof employeePresenceDurations[number];
+export type EmployeePresenceMode = 'available' | 'meal' | 'break';
+export type EmployeePresence = { mode: EmployeePresenceMode; endsAt?: string };
+
+export type OfficeHours = { start: string; end: string; weekdays: number[] };
+
+export const employeeMealDurations = [15, 30, 45, 60, 90] as const;
+export type EmployeeBreakPolicy = {
+  mealMinutes: typeof employeeMealDurations[number];
+  shortMinutes: EmployeePresenceDuration;
+};
+export const defaultEmployeeBreakPolicy: EmployeeBreakPolicy = { mealMinutes: 60, shortMinutes: 15 };

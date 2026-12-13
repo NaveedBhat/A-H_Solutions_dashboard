@@ -10,7 +10,7 @@
     "DOCUMENT_TEMPLATES_APPROVED": "true"
   },
   "observability": { "enabled": true },
-  "triggers": { "crons": ["30 21 * * *"] },
+  "triggers": { "crons": ["30 21 * * *", "* * * * *"] },
   "assets": { "directory": "./dist", "binding": "ASSETS", "not_found_handling": "single-page-application", "run_worker_first": ["/api/*"] },
   "r2_buckets": [
     { "binding": "DOCUMENTS", "bucket_name": "ah-dashboard-documents" },

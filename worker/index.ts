@@ -1,4 +1,4 @@
-import { employeeAccess, employeePortal } from './employeePortal';
+import { closeDueEmployeeShifts, employeeAccess, employeePortal, employeeSettingsApi } from './employeePortal';
 import { businessDate, employeeSchema, identifier, offerActionSchema, offerDraftSchema, offerReviewStates, type Employee, type Offer } from '../shared/domain';
 import { employeePortalEnabled, serverPdf, type Env } from './environment';
 import { database, WriteConflict } from './database';
@@ -31,7 +31,7 @@ function createOfferDraft(employee: Employee, letterDate: string, createdBy: str
 
 async function api(request: Request, env: Env) {
   const url = new URL(request.url);
-  if (url.pathname === '/api/employee-portal/session' || url.pathname === '/api/employee-portal/attendance') return employeePortal(request, env, url);
+  if (url.pathname === '/api/employee-portal/session' || url.pathname === '/api/employee-portal/attendance' || url.pathname === '/api/employee-portal/presence') return employeePortal(request, env, url);
   const staff = await authenticate(request, env);
   if (!staff) throw new HttpError(401, 'An active staff account is required.');
   blockIfSoon(env, url.pathname, request.method);
@@ -40,6 +40,8 @@ async function api(request: Request, env: Env) {
   const templateRoute = url.pathname.match(/^\/api\/templates(?:\/(.*))?$/);
   if (templateRoute) return templates(request, env, staff, (templateRoute[1] ?? '').split('/').filter(Boolean));
   if (url.pathname === '/api/session' && request.method === 'GET') return json({ ...staff, heldSections: heldSections(env), pdfMode: serverPdf(env) ? 'server' : 'browser', employeePortalEnabled: employeePortalEnabled(env) });
+  if (url.pathname === '/api/office-hours') return employeeSettingsApi(request, env, staff, 'office-hours');
+  if (url.pathname === '/api/break-policy') return employeeSettingsApi(request, env, staff, 'break-policy');
   const employeeAccessRoute = url.pathname.match(/^\/api\/employee-access\/([^/]+)$/);
   if (employeeAccessRoute) return employeeAccess(request, env, staff, employeeAccessRoute[1]);
   const staffRoute = url.pathname.match(/^\/api\/staff-access(?:\/([^/]+))?$/);
@@ -257,8 +259,8 @@ export default {
       return json({ error: 'The portal service is temporarily unavailable.' }, 503);
     }
   },
-  /** Runs every day (see "triggers" in wrangler.jsonc): deletes Activity log entries older than 30 days from the database. */
-  async scheduled(_event: ScheduledController, env: Env) {
-    await database(env).pruneAudit(auditCutoff());
+  async scheduled(event: ScheduledController, env: Env) {
+    if (event.cron === '30 21 * * *') await database(env).pruneAudit(auditCutoff());
+    else await closeDueEmployeeShifts(env);
   },
 } satisfies ExportedHandler<Env>;

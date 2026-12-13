@@ -1,3 +1,4 @@
+import type { OfficeClockWindow } from './officeClock';
 import { z } from 'zod';
 import { identifier, label, type DocumentVersion, type Employee, type OfferState, type Role, type Staff } from './domain';
 
@@ -9,15 +10,19 @@ export const attendanceStatuses = ['Present', 'Absent', 'Half Day', 'Late', 'Lea
 export const attendanceWorkLocations = ['Office', 'Work from home', 'Field / client site'] as const;
 export type AttendanceWorkLocation = typeof attendanceWorkLocations[number];
 const attendanceTime = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
-const minutesSinceMidnight = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+type AttendanceTimes = {
+  date: string; checkIn?: string; checkInDate?: string; checkOut?: string; checkOutDate?: string;
+  unpaidBreakMinutes?: number; officeWindow?: OfficeClockWindow;
+};
 
-type AttendanceTimes = { date: string; checkIn?: string; checkOut?: string; checkOutDate?: string; unpaidBreakMinutes?: number };
-
-export function attendanceElapsedMinutes({ date, checkIn, checkOut, checkOutDate }: AttendanceTimes) {
+export function attendanceElapsedMinutes({ date, checkIn, checkInDate, checkOut, checkOutDate, officeWindow }: AttendanceTimes) {
   if (!date || !checkIn || !checkOut) return undefined;
-  const dayOffset = (Date.parse(checkOutDate ?? date) - Date.parse(date)) / 86_400_000;
-  const minutes = dayOffset * 1440 + minutesSinceMidnight(checkOut) - minutesSinceMidnight(checkIn);
-  return Number.isFinite(minutes) && minutes >= 0 ? minutes : undefined;
+  const start = Date.parse((checkInDate ?? date) + 'T' + checkIn + ':00+05:30');
+  const end = Date.parse((checkOutDate ?? date) + 'T' + checkOut + ':00+05:30');
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return undefined;
+  const countedStart = officeWindow ? Math.max(start, officeWindow.startsAt) : start;
+  const countedEnd = officeWindow ? Math.min(end, officeWindow.endsAt) : end;
+  return Math.max(0, (countedEnd - countedStart) / 60_000);
 }
 
 export function formatWorkedHours(times: AttendanceTimes) {
@@ -100,7 +105,9 @@ export const moduleSchemas = {
     { message: 'End date must follow the start date.' }),
   government: project,
   credentials: z.object({ title: label, email: z.email().max(250).transform(value => value.toLowerCase()), position: z.enum(['Team Leader', 'Area Sales Manager']), projectId: identifier }),
-  attendance: z.object({ employeeId: identifier, projectId: identifier, date, attendance: z.enum(attendanceStatuses), workLocation: z.enum(attendanceWorkLocations).optional(), checkIn: attendanceTime.optional(), checkOut: attendanceTime.optional(), checkOutDate: date.optional(), unpaidBreakMinutes: z.number().int().min(0).max(1439).optional(), notes
+  attendance: z.object({ employeeId: identifier, projectId: identifier, date, attendance: z.enum(attendanceStatuses), workLocation: z.enum(attendanceWorkLocations).optional(), checkIn: attendanceTime.optional(), checkInDate: date.optional(),
+    officeWindow: z.object({ startsAt: z.number().int(), endsAt: z.number().int() }).refine(window => window.endsAt > window.startsAt).optional(),
+    checkOut: attendanceTime.optional(), checkOutDate: date.optional(), unpaidBreakMinutes: z.number().int().min(0).max(1439).optional(), notes
   }).refine(input => (!input.checkOut && !input.checkOutDate) || attendanceElapsedMinutes(input) !== undefined,
     { message: attendanceTimeIssue, path: ['checkOut'] })
     .refine(input => (input.unpaidBreakMinutes ?? 0) <= (attendanceElapsedMinutes(input) ?? 0),

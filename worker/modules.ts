@@ -1,3 +1,4 @@
+import type { OfficeClockWindow } from '../shared/officeClock';
 import { isLocalDemo } from './environment';
 import { z } from 'zod';
 import { businessDate, identifier, offerActionSchema, type Employee, type ProjectAssignment, type Staff } from '../shared/domain';
@@ -153,7 +154,8 @@ async function createRecord(request: Request, env: Env, staff: Staff, key: Modul
 }
 
 const attendanceClockCollection = 'portalAttendanceClocks';
-type AttendanceClock = { recordId: string };
+const clockTime = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+type AttendanceClock = { recordId: string; endsAt?: number };
 
 async function attendanceClock(request: Request, db: Database, staff: Staff, url: URL) {
   ensure(canCreateModule('attendance', staff.role), 403, 'This role cannot record attendance.');
@@ -165,19 +167,16 @@ async function attendanceClock(request: Request, db: Database, staff: Staff, url
 }
 
 export async function recordAttendanceClock(db: Database, uid: string, employeeId: string,
-  action?: 'check-in' | 'check-out', guard?: D1PreparedStatement, workLocation?: AttendanceWorkLocation) {
+  action?: 'check-in' | 'check-out', guard?: D1PreparedStatement, workLocation?: AttendanceWorkLocation,
+  officeWindow?: OfficeClockWindow & { date: string; opensAt: number }, onlyIfDue = false) {
   const shift = await db.get<AttendanceClock>(attendanceClockCollection, employeeId);
-
   const now = new Date();
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  }).formatToParts(now);
-  const part = (name: Intl.DateTimeFormatPartTypes) => parts.find(item => item.type === name)?.value;
-  const date = `${part('year')}-${part('month')}-${part('day')}`;
-  const time = `${part('hour')}:${part('minute')}`;
   const timestamp = now.toISOString();
-  const todayId = await deterministicId('attendance-', employeeId + '/' + date);
+  if (onlyIfDue && (shift?.data.endsAt === undefined || now.getTime() < shift.data.endsAt)) return json({ skipped: true });
+  const date = businessDate(now);
+  const time = clockTime.format(now);
+  const shiftDate = officeWindow?.date ?? date;
+  const todayId = await deterministicId('attendance-', employeeId + '/' + shiftDate);
   if (!action) {
     if (shift) return json('open');
     return json(await db.get(collection('attendance'), todayId) ? 'recorded' : 'ready');
@@ -188,18 +187,24 @@ export async function recordAttendanceClock(db: Database, uid: string, employeeI
       ensure(shift, 409, 'This employee has no open check-in.');
       const existing = await db.get<ModuleRecord<'attendance'>>(collection('attendance'), shift.data.recordId);
       ensure(existing?.data.attendanceClockOpen && existing.data.input.employeeId === employeeId, 409, 'The check-in is no longer open.');
+      const end = existing.data.input.officeWindow?.endsAt;
+      if (onlyIfDue && (end === undefined || now.getTime() < end)) return json({ skipped: true });
+      const automatic = end !== undefined && now.getTime() >= end;
+      const out = automatic ? new Date(end) : now;
       const record = { ...existing.data, updatedAt: timestamp, input: moduleSchemas.attendance.parse({
-        ...existing.data.input, checkOut: time, checkOutDate: date,
+        ...existing.data.input, checkOut: clockTime.format(out), checkOutDate: businessDate(out),
       }) };
       delete record.attendanceClockOpen;
       await db.commit([
         { collection: collection('attendance'), id: record.id, updateTime: existing.updateTime, data: record },
         { collection: attendanceClockCollection, id: employeeId, data: {}, remove: true, updateTime: shift.updateTime },
-        audit({ uid }, 'attendance:check-out', record.id),
+        audit({ uid: automatic ? 'system' : uid }, automatic ? 'attendance:auto-check-out' : 'attendance:check-out', record.id),
       ], guard);
       return json(record);
     }
 
+    if (officeWindow) ensure(now.getTime() >= officeWindow.opensAt && now.getTime() < officeWindow.endsAt,
+      409, 'Check-in is outside the scheduled window.');
     ensure(!shift, 409, 'This employee is already checked in.');
     const employee = (await db.get<Employee>(employeeCollection, employeeId))?.data;
     ensure(employee?.projectId, 409, 'Assign the employee to a project before checking in.');
@@ -211,11 +216,13 @@ export async function recordAttendanceClock(db: Database, uid: string, employeeI
       createdAt: timestamp, updatedAt: timestamp, createdBy: uid,
       projectId: project.id, projectTitle: project.title, territory: project.input.territory,
       attendanceEmployee: { code: employee.code, manager: employee.manager ?? '' }, attendanceClockOpen: true,
-      input: { employeeId, projectId: project.id, date, checkIn: time, attendance: 'Present', notes: '', ...(workLocation ? { workLocation } : {}) },
+      input: { employeeId, projectId: project.id, date: shiftDate, checkIn: time, attendance: 'Present', notes: '',
+        ...(shiftDate !== date ? { checkInDate: date } : {}), ...(workLocation ? { workLocation } : {}),
+        ...(officeWindow ? { officeWindow: { startsAt: officeWindow.startsAt, endsAt: officeWindow.endsAt } } : {}) },
     };
     await db.commit([
       { collection: collection('attendance'), id, data: record },
-      { collection: attendanceClockCollection, id: employeeId, data: { recordId: id } satisfies AttendanceClock },
+      { collection: attendanceClockCollection, id: employeeId, data: { recordId: id, ...(officeWindow ? { endsAt: officeWindow.endsAt } : {}) } satisfies AttendanceClock },
       audit({ uid }, 'attendance:check-in', id),
     ], guard);
     return json(record, 201);
@@ -343,8 +350,10 @@ async function updateRecord(request: Request, env: Env, staff: Staff, key: Modul
   } else if (key === 'attendance' && update.action === 'request-correction') {
     ensure(staff.role === 'hr' || staff.role === 'admin', 403, 'HR or administrator access required.');
     ensure(record.state === 'submitted' || record.state === 'accepted', 409, 'A correction is already awaiting review.');
-    const fields = moduleSchemas.attendance.parse(update.fields);
     const original = record.input as ModuleInput<'attendance'>;
+    const fields = moduleSchemas.attendance.parse({
+      ...z.object({}).passthrough().parse(update.fields), checkInDate: original.checkInDate, officeWindow: original.officeWindow,
+    });
     ensure(fields.employeeId === original.employeeId && fields.date === original.date && fields.projectId === original.projectId,
       400, 'A correction cannot change the employee, project or date.');
     ensure(fields.notes, 400, 'Enter a reason for the correction.');

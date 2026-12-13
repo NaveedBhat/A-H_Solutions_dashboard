@@ -1,4 +1,6 @@
-import { calculatePay } from '../shared/modules';
+import { closeDueEmployeeShifts } from '../worker/employeePortal';
+import { nextOfficeCheckIn, upcomingOfficeWindow } from '../shared/officeClock';
+import { attendanceElapsedMinutes, calculatePay, formatWorkedHours } from '../shared/modules';
 import type { Employee } from '../shared/domain';
 
 import { test } from 'node:test';
@@ -344,4 +346,52 @@ test('the full-report ZIP is a valid archive with every file intact', () => {
     assert.deepEqual(zip.subarray(start, start + size), file.data);
     at += 46 + nameLength;
   }
+});
+
+
+test('employee work time is clipped to scheduled hours and subtracts recorded unpaid breaks', () => {
+  const date = '2026-12-14';
+  const officeWindow = { startsAt: Date.parse(date + 'T09:00:00+05:30'), endsAt: Date.parse(date + 'T17:00:00+05:30') };
+  assert.equal(attendanceElapsedMinutes({ date, checkIn: '08:30', checkOut: '18:00', officeWindow }), 480);
+  assert.equal(formatWorkedHours({ date, checkIn: '10:00', checkOut: '18:00', officeWindow, unpaidBreakMinutes: 30 }), '6h 30m');
+  assert.equal(attendanceElapsedMinutes({ date, checkIn: '08:30', checkOut: '08:45', officeWindow }), 0);
+  assert.equal(attendanceElapsedMinutes({ date, checkIn: '08:30', checkOut: '18:00' }), 570);
+});
+
+test('next employee check-in opens 30 minutes early and skips unscheduled days', () => {
+  const schedule = { start: '09:00', end: '17:00', weekdays: [1, 2, 3, 4, 5, 6] };
+  const now = (date: string, time: string) => Date.parse(date + 'T' + time + ':00+05:30');
+  assert.equal(nextOfficeCheckIn(schedule, '2026-12-12'), now('2026-12-14', '08:30'));
+  assert.equal(upcomingOfficeWindow(schedule, now('2026-12-14', '08:29'))?.opensAt, now('2026-12-14', '08:30'));
+  assert.equal(upcomingOfficeWindow(schedule, now('2026-12-14', '17:00'))?.date, '2026-12-15');
+  assert.equal(upcomingOfficeWindow({ ...schedule, start: '00:00' }, now('2026-12-13', '23:30'))?.opensAt, now('2026-12-13', '23:30'));
+});
+
+
+test('scheduled checkout saves the office cutoff once and clears the active clock', async () => {
+  const { env } = stand_in();
+  env.EMPLOYEE_PORTAL_ENABLED = 'true';
+  const db = database(env);
+  const date = '2026-12-12';
+  const employeeId = 'employee-1';
+  const id = 'attendance-cutoff';
+  const officeWindow = {
+    startsAt: Date.parse(date + 'T09:00:00+05:30'),
+    endsAt: Date.parse(date + 'T17:00:00+05:30'),
+  };
+  await db.commit([
+    { collection: 'portal_attendance', id, data: { id, attendanceClockOpen: true, input: {
+      employeeId, projectId: 'project-1', date, attendance: 'Present', checkIn: '08:30', notes: '', officeWindow,
+    } } },
+    { collection: 'portalAttendanceClocks', id: employeeId, data: { recordId: id, endsAt: officeWindow.endsAt } },
+  ]);
+  await closeDueEmployeeShifts(env);
+  const closed = await db.get<{ attendanceClockOpen?: boolean; input: Parameters<typeof attendanceElapsedMinutes>[0] }>('portal_attendance', id);
+  assert.equal(closed?.data.input.checkOut, '17:00');
+  assert.equal(closed?.data.input.checkOutDate, date);
+  assert.equal(closed?.data.attendanceClockOpen, undefined);
+  assert.equal(attendanceElapsedMinutes(closed!.data.input), 480);
+  assert.equal(await db.get('portalAttendanceClocks', employeeId), null);
+  await closeDueEmployeeShifts(env);
+  assert.deepEqual(await db.get('portal_attendance', id), closed);
 });

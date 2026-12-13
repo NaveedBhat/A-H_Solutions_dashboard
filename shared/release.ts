@@ -17,4 +17,4 @@ import type { HoldableSection } from './features';
 // export const comingSoon: HoldableSection[] = [];
 // export const comingSoon: HoldableSection[] = ['employees', 'projects', 'government', 'offers', 'agreements', 'payslips', 'experience', 'letterhead', 'credentials', 'attendance', 'performance', 'reports'];
 // export const comingSoon: HoldableSection[] = [ 'government', 'payslips', 'experience', 'credentials', 'attendance', 'performance', 'reports'];
-export const comingSoon: HoldableSection[] = [ 'government', 'payslips', 'experience', 'letterhead', 'credentials', 'attendance', 'performance', 'reports'];
+export const comingSoon: HoldableSection[] = ['credentials', 'attendance', 'performance', 'reports'];

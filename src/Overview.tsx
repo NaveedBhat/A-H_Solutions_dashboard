@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { ReactNode } from 'react';
 import type { User } from 'firebase/auth';
 import { ArrowUpRight, BriefcaseBusiness, CalendarCheck, ChartNoAxesCombined, ChevronRight, CircleCheck, ClipboardList, KeyRound, Landmark, Plus, ScrollText, FileBadge2, FileSignature, FileText, Receipt, Users, type LucideIcon } from 'lucide-react';
-import type { Offer, Staff } from '../shared/domain';
+import { businessDate, formatMoney, type Offer, type Staff } from '../shared/domain';
 import { canReadModule, type ModuleKey, type ModuleRecord } from '../shared/modules';
 import { moduleCatalog } from './moduleCatalog';
 import { TodayOperations } from './TodayOperations';
@@ -51,6 +51,32 @@ function Tile({ icon: Icon, label, value, href, tone }: { icon: LucideIcon; labe
 }
 const Figure = ({ value }: { value: number | null | undefined }) => value === undefined ? <span className="skeleton tile-skeleton" aria-label="Loading"/> : <>{value ?? '–'}</>;
 
+type PayrollSummary = { state: 'open' | 'locked'; pending: number; issued: number; net: number };
+
+function PayrollSnapshot({ user }: { user: User }) {
+  const period = businessDate().slice(0, 7);
+  const month = new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+    .format(new Date(period + '-01T00:00:00Z'));
+  const payroll = useLoad<PayrollSummary>(user, '/payroll-runs/' + period);
+  const run = payroll.data;
+  return <section className="panel overview-payroll" aria-labelledby="overview-payroll-title">
+    <header className="panel-title">
+      <div className="overview-payroll-heading">
+        <Receipt size={18} aria-hidden="true"/>
+        <h2 id="overview-payroll-title">Payroll snapshot</h2>
+      </div>
+      <a className="button small" href="#payslips">View payslips <ArrowUpRight size={13} aria-hidden="true"/></a>
+    </header>
+    {payroll.error ? <p className="empty" role="alert">Payroll snapshot is unavailable.</p> :
+      <dl className="overview-payroll-metrics">
+        <div><dt>Payroll period</dt><dd>{month} {run && <span className="status">{run.state === 'locked' ? 'Locked' : 'Open'}</span>}</dd></div>
+        <div><dt><a className="text-link" href="#payslips?states=draft%2Creview">Awaiting approval</a></dt><dd><Figure value={run?.pending}/></dd></div>
+        <div><dt>Payslips issued</dt><dd><Figure value={run?.issued}/></dd></div>
+        <div><dt>Net payroll</dt><dd>{run ? '₹' + formatMoney(run.net) : <Figure value={undefined}/>}</dd></div>
+      </dl>}
+  </section>;
+}
+
 /** The landing screen: who you are, what needs doing, and what was done lately. Every block loads on its own, side by side. */
 export function Overview({ user, staff, soon, offersInReview, offersLoading, onView, onNavigate }: {
   user: User; staff: Staff; soon: readonly string[]; offersInReview: Offer[]; offersLoading: boolean; onView: (record: RecentDocument) => void; onNavigate: (hash: string) => void;
@@ -61,6 +87,7 @@ export function Overview({ user, staff, soon, offersInReview, offersLoading, onV
   const queues = useLoad<Queue[]>(user, '/oversight');
   const recent = useLoad<RecentDocument[]>(user, '/recent-documents');
   const [showAllRecent, setShowAllRecent] = useState(false);
+  const showPayroll = !hidden('payslips') && canReadModule('payslips', staff.role, staff.uid);
   const offerQueue = people && !hidden('offers') ? offersInReview.length : 0;
   const workload = [
     ...(offerQueue ? [{ module: 'offers', title: 'Offer letters', count: offerQueue, href: '#offers?queue=review' }] : []),
@@ -114,6 +141,7 @@ export function Overview({ user, staff, soon, offersInReview, offersLoading, onV
         {people && !hidden('projects') && <Tile icon={BriefcaseBusiness} label="Projects" value={<Figure value={counts.error ? null : counts.data?.projects}/>} href="#projects"/>}
       </div>}
 
+    {showPayroll && <PayrollSnapshot user={user}/>}
     <TodayOperations user={user}/>
 
     {staff.role !== 'field' && <div className="ov-main">

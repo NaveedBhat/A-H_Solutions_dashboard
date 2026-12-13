@@ -1449,6 +1449,22 @@ a.ov-kpi:focus-visible { outline-color: #f2c94f; outline-offset: -3px; }
 .ov .today-operations-note { padding: .65rem 1rem; }
 
 /* Lists */
+.overview-payroll-heading { display: flex; align-items: center; gap: .5rem; }
+.overview-payroll-heading svg { flex: none; color: #926409; }
+.overview-payroll .panel-title { gap: .5rem; }
+.overview-payroll .panel-title a { flex: none; }
+.overview-payroll-metrics {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: 1px;
+  margin: 0; background: var(--line);
+}
+.overview-payroll-metrics > div { min-width: 0; padding: .7rem .85rem; background: var(--paper); }
+.overview-payroll-metrics dt { color: var(--secondary); font-size: .75rem; }
+.overview-payroll-metrics dd { margin: .3rem 0 0; font-size: .975rem; font-weight: 700; overflow-wrap: anywhere; }
+.overview-payroll-metrics .status { display: inline-flex; margin-inline-start: .2rem; vertical-align: middle; }
+@media (max-width: 700px) {
+  .overview-payroll-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .overview-payroll .panel-title a { min-height: 44px; }
+}
 .ov-main { display: grid; gap: 1rem; align-items: start; }
 .ov-side { display: grid; gap: 1rem; min-width: 0; }
 .ov .row-link { gap: .75rem; padding: .7rem 1rem; }

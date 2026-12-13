@@ -27,6 +27,33 @@ export async function reviseDocument<T extends Versioned>(
   if (!stored) throw new HttpError(404, 'Document was not found.');
   const source = stored.data;
   const now = new Date().toISOString();
+  if (command.action === 'delete-voided') {
+    if (!['portalOffers', 'portal_agreements'].includes(collection)) throw new HttpError(400, 'Deletion applies to offers and agreements.');
+    if (source.state !== 'issued' || !source.voidedAt) throw new HttpError(409, 'Only voided documents can be deleted.');
+    const writes: Write[] = [
+      { collection, id, updateTime: stored.updateTime, remove: true, data: {} },
+      audit(staff, 'delete-voided-document', id),
+    ];
+    if (source.replacesId) {
+      const previous = await db.get<T>(collection, source.replacesId);
+      if (previous?.data.replacementId === id) {
+        const { replacementId: _removed, ...data } = previous.data;
+        writes.push({ collection, id: source.replacesId, updateTime: previous.updateTime, data: { ...data, updatedAt: now } });
+      }
+    }
+    if (source.replacementId) {
+      const next = await db.get<T>(collection, source.replacementId);
+      if (next?.data.replacesId === id) {
+        const { replacesId: _removed, ...data } = next.data;
+        writes.push({ collection, id: source.replacementId, updateTime: next.updateTime, data: { ...data, updatedAt: now } });
+      }
+    }
+    try { await db.commit(writes); } catch (error) {
+      if (error instanceof WriteConflict) throw new HttpError(409, 'This document changed a moment ago. Reopen it and try again.');
+      throw error;
+    }
+    return json({ deleted: true, id });
+  }
   if (command.action === 'discard') {
     // Only a document that was never issued can be discarded. The full record is kept in portalDiscarded (and so in every backup).
     if (!['draft', 'review'].includes(source.state)) throw new HttpError(409, 'Only drafts and documents in review can be discarded. Issued documents are voided instead.');

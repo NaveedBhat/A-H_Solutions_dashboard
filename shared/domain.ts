@@ -33,7 +33,7 @@ export type DocumentVersion = {
   supersededAt?: string; voidedAt?: string; voidedBy?: string; voidReason?: string;
 };
 export const documentRevisionSchema = z.object({
-  action: z.enum(['reissue', 'void', 'discard']), reason: z.string().trim().min(1).max(500),
+  action: z.enum(['reissue', 'void', 'discard', 'delete-voided']), reason: z.string().trim().min(1).max(500),
 });
 export const documentStatus = (record: DocumentVersion) => record.voidedAt ? 'Voided' : record.supersededAt ? 'Superseded' : 'Issued';
 export const offerDraftSchema = z.object({ employeeId: identifier, letterDate: date });

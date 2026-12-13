@@ -1,4 +1,4 @@
-import { Download, Pencil } from 'lucide-react';
+import { Download, Pencil, Trash2 } from 'lucide-react';
 import { formatMoney, documentStatus } from '../shared/domain';
 import { agreementParticulars, type ModuleRecord } from '../shared/modules';
 import { resolveAgreementMultiplierMetrics, resolveFixedSalaryBreakdown, resolveHRPayoutBreakdown } from '../documents/agreementTerms';
@@ -44,9 +44,9 @@ function AgreementCompensation({ input }: { input: ModuleRecord<'agreements'>['i
     <small>Fallback {money(input.fallback)}{input.profitShare > 0 ? ' · ' + input.profitShare + '% share' : ''}</small></>;
 }
 
-export function AgreementRegistryRow({ record, busy, demo = false, onView, onEdit, onDownload }: {
+export function AgreementRegistryRow({ record, busy, demo = false, onView, onEdit, onDownload, onDelete }: {
   record: ModuleRecord<'agreements'>; busy: boolean; demo?: boolean;
-  onView: () => void; onEdit?: () => void; onDownload: () => void;
+  onView: () => void; onEdit?: () => void; onDownload: () => void; onDelete?: () => void;
 }) {
   const input = record.input;
   const employee = input.particulars ?? agreementParticulars(record.employee);
@@ -77,6 +77,7 @@ export function AgreementRegistryRow({ record, busy, demo = false, onView, onEdi
         <button type="button" className="button" onClick={onView} disabled={busy}>View</button>
         {onEdit && <button type="button" className="icon-button" title="Edit agreement" aria-label={'Edit agreement for ' + record.title} onClick={onEdit} disabled={busy}><Pencil size={15} aria-hidden="true"/></button>}
         <button type="button" className="icon-button agreement-download" aria-label={'Download agreement for ' + record.title} title="Download PDF" onClick={onDownload} disabled={busy}><Download size={17}/></button>
+        {onDelete && <button type="button" className="icon-button" title="Delete voided agreement" aria-label={'Delete voided agreement for ' + record.title} onClick={onDelete} disabled={busy}><Trash2 size={17} aria-hidden="true"/></button>}
       </div>
     </div></td>
   </tr>;

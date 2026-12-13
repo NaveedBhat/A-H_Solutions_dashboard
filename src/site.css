@@ -819,7 +819,8 @@ input::placeholder, textarea::placeholder { color: #8795a3; font-weight: 400; }
 .offer-card dd { margin: 0; font-weight: 500; }
 .offer-card .status { font-size: .69rem; font-weight: 600; }
 .offer-card small { display: block; font-size: .7rem; font-weight: 500; }
-.offer-card .offer-card-open { margin-top: auto; font-size: .725rem; font-weight: 600; color: white; background: var(--navy); border-color: var(--navy); }
+.offer-card > .actions { margin-top: auto; }
+.offer-card .offer-card-open { flex: 1; font-size: .725rem; font-weight: 600; color: white; background: var(--navy); border-color: var(--navy); }
 .offer-card-open svg { color: #f4d782; }
 .offer-card .offer-card-open:hover { background: #1d3b54; }
 @media (max-width: 700px) {

@@ -2,7 +2,7 @@ import type { ModuleOptions } from './ModuleForm';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { FirebaseError } from 'firebase/app';
 import { onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, type User } from 'firebase/auth';
-import { ArrowUpRight, BriefcaseBusiness, CalendarCheck, ChartNoAxesCombined, ClipboardList, Eye, EyeOff, FileBadge2, FilePenLine, History, FileSignature, FileText, KeyRound, LayoutDashboard, Landmark, LogOut, Menu, Pencil, Plus, Receipt, UserPlus, Search, ShieldCheck, Users, X } from 'lucide-react';
+import { ArrowUpRight, BriefcaseBusiness, CalendarCheck, ChartNoAxesCombined, ClipboardList, Eye, EyeOff, FileBadge2, FilePenLine, History, FileSignature, FileText, KeyRound, LayoutDashboard, Landmark, LogOut, Menu, Pencil, Plus, Receipt, UserPlus, Search, ShieldCheck, Trash2, Users, X } from 'lucide-react';
 import { type Employee, type Offer, type OfferAction, type Staff, businessDate, compensationSummary, documentStatus, formatMoney, nextOfferState } from '../shared/domain';
 import { api, auth, request, usesLocalAuth, type PageResult } from './client';
 import { finishIssue, pdfBlob } from './pdfClient';
@@ -236,7 +236,8 @@ function Workspace({ user, staff }: { user: User; staff: PortalSession }) {
   const employeeSearch = useSearch<Employee>(user, employeePath, section === 'employees' ? query : '', section === 'employees' && employeeParams.size > 0, employeeRevision);
   const employeeSearchKey = JSON.stringify([employeePath, query.trim(), employeeRevision]);
   const employeeSearchPage = additionalEmployees?.key === employeeSearchKey ? additionalEmployees : null;
-  const offerSearch = useSearch<Offer>(user, '/offers', section === 'offers' && !new URLSearchParams(sectionQuery).get('queue') ? query : '');
+  const [offerRevision, setOfferRevision] = useState(0);
+  const offerSearch = useSearch<Offer>(user, '/offers', section === 'offers' && !new URLSearchParams(sectionQuery).get('queue') ? query : '', false, offerRevision);
 
   useEffect(() => {
     let accepted = window.location.hash;
@@ -506,7 +507,19 @@ function Workspace({ user, staff }: { user: User; staff: PortalSession }) {
                       ? `₹${formatMoney(compensation.base)} base + ₹${formatMoney(compensation.incentive)} incentive`
                       : `₹${formatMoney(compensationSummary(compensation).monthlyFixed)} monthly gross`}</small></dd></div>
                   </dl>
-                  <button className="button offer-card-open" onClick={() => setSelected(offer)}><FileText size={16}/> Open offer letter</button>
+                  <div className="actions">
+                    <button className="button offer-card-open" onClick={() => setSelected(offer)}><FileText size={16}/> Open offer letter</button>
+                    {!offer.localReference && offer.state === 'issued' && offer.voidedAt && staff.role === 'admin' &&
+                      <button type="button" className="icon-button" title="Delete voided offer" aria-label={'Delete voided offer for ' + employee.name} disabled={busy} onClick={() => {
+                        if (!window.confirm(`Permanently delete the voided offer letter for ${employee.name}?`)) return;
+                        void run(async () => {
+                          await api(user, '/offers/' + offer.id + '/revision', { action: 'delete-voided', reason: 'Deleted from the offer letters register.' });
+                          setSelected(previous => previous?.id === offer.id ? null : previous);
+                          await reload();
+                          setOfferRevision(previous => previous + 1);
+                        });
+                      }}><Trash2 size={17} aria-hidden="true"/></button>}
+                  </div>
                 </article>;
               })}
             </div>}

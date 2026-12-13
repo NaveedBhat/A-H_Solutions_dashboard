@@ -432,6 +432,16 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
             const demo = Boolean(record.localReference);
             return <AgreementRegistryRow key={record.id} record={record} demo={demo} busy={busy}
               onView={() => openRecord(record)} onDownload={() => downloadDocument(record, demo)}
+              onDelete={!demo && record.state === 'issued' && record.voidedAt && staff.role === 'admin' ? () => {
+                if (!window.confirm(`Permanently delete the voided agreement for ${record.title}?`)) return;
+                void mutate(async () => {
+                  await api(user, `${path}/${record.id}/revision`, { action: 'delete-voided', reason: 'Deleted from the agreements register.' });
+                  setRemovedRecords(previous => new Set(previous).add(record.id));
+                  setData(previous => ({ ...previous, items: previous.items.filter(item => item.id !== record.id) }));
+                  setSelected(previous => previous?.id === record.id ? null : previous);
+                  setNotice('Voided agreement deleted.');
+                });
+              } : undefined}
               onEdit={canEditAgreement(record) ? () => startForm('edit', record) : undefined}/>;
           })}</tbody>
         </table></div>}

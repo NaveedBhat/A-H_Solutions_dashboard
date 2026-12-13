@@ -24,6 +24,8 @@ import { SystemPanel } from './SystemPanel';
 import { AuditLog } from './AuditLog';
 import { TemplateEditor, unsavedWording } from './TemplateEditor';
 import { Overview, type RecentDocument } from './Overview';
+import { useDelete } from './DeleteRecord';
+import { ReportButton } from './ReportButton';
 import { Empty, SkeletonTable } from './ui';
 import { roleNames } from '../shared/staffAccess';
 import { LoginRoles } from './LoginRoles';
@@ -294,6 +296,16 @@ function Workspace({ user, staff }: { user: User; staff: PortalSession }) {
     return () => { cancelled = true; if (url) URL.revokeObjectURL(url); };
   }, [user, staff, selected]);
 
+  const del = useDelete(user, async target => {
+    if (target.type === 'offers') {
+      setSelected(previous => previous?.id === target.id ? null : previous);
+      setOfferRevision(previous => previous + 1);
+    } else if (target.type === 'employees') {
+      setProfile(null); setEditEmployee(false);
+    }
+    await reload();
+  });
+
   async function run(task: () => Promise<void>) {
     setBusy(true); setError('');
     try { await task(); } catch (failure) { setError((failure as Error).message); }
@@ -359,10 +371,10 @@ function Workspace({ user, staff }: { user: User; staff: PortalSession }) {
   const mobileLinks = [
     { key: 'overview', label: 'Home', Icon: LayoutDashboard },
     ...([{ key: 'attendance', label: 'Attendance', Icon: CalendarCheck },
-      { key: 'reports', label: 'Reports', Icon: ClipboardList },
+      { key: 'offers', label: 'Offer letters', Icon: FileText },
       { key: 'payslips', label: 'Payslips', Icon: Receipt },
       { key: 'projects', label: 'Projects', Icon: BriefcaseBusiness }] as const)
-      .filter(({ key }) => !held.includes(key) && canReadModule(key, staff.role, staff.uid)).slice(0, 2),
+      .filter(({ key }) => !held.includes(key) && (key === 'offers' ? canRead : canReadModule(key, staff.role, staff.uid))).slice(0, 2),
   ];
 
   return <div className="workspace">
@@ -389,7 +401,7 @@ function Workspace({ user, staff }: { user: User; staff: PortalSession }) {
     <div className="work-area">
       <header className="topbar">
         <div className="location"><img className="mobile-top-logo" src="/brand/logo-mark.webp" alt="" width="28" height="28"/><span>Staff portal</span><span className="slash">/</span><strong>{title}</strong></div>
-        <div className="identity"><div className="initial" aria-hidden="true">{staff.displayName.charAt(0)}</div><div><strong>{staff.displayName}</strong><small>{roleNames[staff.role]}</small></div><button className="icon-button" aria-label="Sign out" onClick={() => void signOut(auth!)}><LogOut size={18}/></button></div>
+        <div className="identity"><div className="initial" aria-hidden="true">{staff.displayName.charAt(0)}</div><div><strong>{staff.displayName}</strong><small>{roleNames[staff.role]}</small></div><button type="button" className="icon-button topbar-sign-out" aria-label="Sign out" onClick={() => void signOut(auth!)}><LogOut size={18} aria-hidden="true"/></button></div>
       </header>
       <main id="main-content" className="content">
         {section !== 'overview' && section !== 'projects' && section !== 'employees' && section !== 'offers' && section !== 'agreements' && section !== 'experience' && section !== 'letterhead' && section !== 'payslips' && section !== 'performance' && (section !== 'government' || sectionQuery === 'records=1') && <div className={section === 'attendance' ? 'page-head attendance-page-head' : 'page-head'}><div><p className="eyebrow">HR &amp; Operations</p><h1>{title}</h1></div>
@@ -405,7 +417,10 @@ function Workspace({ user, staff }: { user: User; staff: PortalSession }) {
         {section === 'employees' && canRead && !isSoon('employees') && <>
           <div className="module-intro employee-intro"><div><h1>Employees &amp; Onboarding</h1>
             <p>Add personnel records, configure On-Roll or Target-Based pay, and prepare offer letters.</p></div>
-            <button className="button primary" onClick={() => { setCreateEmployee(true); setProfile(null); }}><UserPlus size={17}/> Add Employee</button>
+            <div className="header-actions">
+              <ReportButton user={user} report="employees"/>
+              <button className="button primary" onClick={() => { setCreateEmployee(true); setProfile(null); }}><UserPlus size={17}/> Add Employee</button>
+            </div>
           </div>
           {createEmployee && <EmployeeForm canDraftOffer={!isSoon('offers')}
             projects={canAssignOnboardingProject ? onboardingProjects : undefined}
@@ -447,9 +462,10 @@ function Workspace({ user, staff }: { user: User; staff: PortalSession }) {
                   : `₹${formatMoney(pay.monthlyFixed)} monthly gross`}</small></td>
                 <td data-label="Status"><span className="status">{employee.status}</span></td>
                 <td data-label="Actions"><div className="employee-row-actions">
-                  {employee.status === 'Active' && !isSoon('offers') && <button className="button employee-offer-action" onClick={() => prepareOffer(employee)}><FileText size={14}/> Offer Letter</button>}
                   <button className="icon-button" title="View employee" aria-label={`View ${employee.name}`} onClick={() => { setCreateEmployee(false); setEditEmployee(false); setProfile(employee); }}><Eye size={16}/></button>
                   <button className="icon-button" title="Edit employee" aria-label={`Edit ${employee.name}`} onClick={() => { setCreateEmployee(false); setProfile(employee); setEditEmployee(true); }}><Pencil size={16}/></button>
+                  {staff.role === 'admin' && <button className="icon-button delete-action" title="Delete employee" aria-label={`Delete ${employee.name}`} onClick={() => del.ask({ type: 'employees', id: employee.id, name: employee.name })}><Trash2 size={16}/></button>}
+                  {employee.status === 'Active' && !isSoon('offers') && <button className="button employee-offer-action" onClick={() => prepareOffer(employee)}><FileText size={14}/> Offer Letter</button>}
                 </div></td>
               </tr>;
             })}</tbody></table></div>}
@@ -462,6 +478,7 @@ function Workspace({ user, staff }: { user: User; staff: PortalSession }) {
           </section>
           {profile && !editEmployee && <EmployeeProfileCard key={profile.id} user={user} employee={profile}
             onClose={() => setProfile(null)} onEdit={() => setEditEmployee(true)}
+            onDelete={staff.role === 'admin' ? () => del.ask({ type: 'employees', id: profile.id, name: profile.name }) : undefined}
             onPrepareOffer={profile.status === 'Active' && !isSoon('offers') ? () => prepareOffer(profile) : undefined}
             onOpen={setSelected} onOpenArchive={setArchived}/>}
           <EmployeeTools user={user} onChanged={reload}/>
@@ -477,6 +494,7 @@ function Workspace({ user, staff }: { user: User; staff: PortalSession }) {
             <div><h1>Offer Letters Center</h1><p>Create offer letters, preview documents, and download PDFs.</p></div>
             <div className="offer-center-controls">
               <label className="search"><Search size={16}/><input aria-label="Search offers" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search employee or ID"/></label>
+              <ReportButton user={user} report="offers"/>
               <button className="button primary" onClick={() => { setOfferEmployee(null); setCreateOffer(true); setSelected(null); }}><Plus size={16}/> New offer letter</button>
             </div>
           </header>
@@ -509,16 +527,9 @@ function Workspace({ user, staff }: { user: User; staff: PortalSession }) {
                   </dl>
                   <div className="actions">
                     <button className="button offer-card-open" onClick={() => setSelected(offer)}><FileText size={16}/> Open offer letter</button>
-                    {!offer.localReference && offer.state === 'issued' && offer.voidedAt && staff.role === 'admin' &&
-                      <button type="button" className="icon-button" title="Delete voided offer" aria-label={'Delete voided offer for ' + employee.name} disabled={busy} onClick={() => {
-                        if (!window.confirm(`Permanently delete the voided offer letter for ${employee.name}?`)) return;
-                        void run(async () => {
-                          await api(user, '/offers/' + offer.id + '/revision', { action: 'delete-voided', reason: 'Deleted from the offer letters register.' });
-                          setSelected(previous => previous?.id === offer.id ? null : previous);
-                          await reload();
-                          setOfferRevision(previous => previous + 1);
-                        });
-                      }}><Trash2 size={17} aria-hidden="true"/></button>}
+                    {staff.role === 'admin' && offer.voidedAt &&
+                      <button type="button" className="icon-button delete-action" title="Delete offer letter" aria-label={'Delete offer letter for ' + employee.name} disabled={busy}
+                        onClick={() => del.ask({ type: 'offers', id: offer.id, name: employee.name })}><Trash2 size={17} aria-hidden="true"/></button>}
                   </div>
                 </article>;
               })}
@@ -551,12 +562,13 @@ function Workspace({ user, staff }: { user: User; staff: PortalSession }) {
         })}/>}
       </main>
     </div>
+    {del.dialog}
   </div>;
 }
 
-function EmployeeProfileCard({ user, employee, onOpen, onOpenArchive, onPrepareOffer, onClose, onEdit }: {
+function EmployeeProfileCard({ user, employee, onOpen, onOpenArchive, onPrepareOffer, onClose, onEdit, onDelete }: {
   user: User; employee: Employee; onOpen: (offer: Offer) => void; onOpenArchive: (record: ModuleRecord) => void;
-  onPrepareOffer?: () => void; onClose: () => void; onEdit: () => void;
+  onPrepareOffer?: () => void; onClose: () => void; onEdit: () => void; onDelete?: () => void;
 }) {
   const [archive, setArchive] = useState<{ items: Offer[]; documents: ModuleRecord[] } | null>(null);
   const [error, setError] = useState('');
@@ -612,10 +624,11 @@ function EmployeeProfileCard({ user, employee, onOpen, onOpenArchive, onPrepareO
       {targetBased && <p>During the first month, 80% of target earns full base salary and 100% also earns the incentive. Below 80%, pay is prorated.</p>}</div>
     </section></div>
     <div className="employee-profile-actions">
+      <button className="button" onClick={onEdit}><Pencil size={16}/> Edit Details</button>
+      {onDelete && <button className="button delete-action" onClick={onDelete}><Trash2 size={16}/> Delete</button>}
       {(issuedOffer || onPrepareOffer) && <button className="button primary" onClick={issuedOffer ? () => onOpen(issuedOffer) : onPrepareOffer}>
         <FileText size={16}/>{issuedOffer ? 'Open Offer Letter' : 'Prepare Offer Letter'}
       </button>}
-      <button className="button" onClick={onEdit}><Pencil size={16}/> Edit Details</button>
     </div>
     <details className="employee-profile-history"><summary>History &amp; Issued Documents</summary>
       <EmployeeHistory user={user} employee={employee}/>
@@ -638,13 +651,15 @@ function DocumentViewer({ offer, staff, pdf, busy, error, onClose, onAction, onR
   return <dialog ref={setDialog} className={`viewer offer-viewer${!pdf && !error ? " offer-viewer-loading" : ""}`} aria-labelledby="offer-preview-title" onClose={onClose} onCancel={event => { event.preventDefault(); onClose(); }}>
     <header className="panel-title"><div><h2 id="offer-preview-title">Offer letter · {offer.employee.name}</h2><p>{offer.localReference ? 'Sample' : offer.state === 'issued' ? documentStatus(offer) : offerStatus[offer.state]} · Version {offer.version ?? 1} · {displayDate(offer.letterDate)}</p></div><button className="icon-button" aria-label="Close document" onClick={onClose}><X size={20}/></button></header>
     {error && <p className="error" role="alert">{error}</p>}
-    {pdf ? <iframe src={pdf} title={offer.state === 'issued' ? 'Issued PDF' : 'Draft PDF preview'}/> : !error && <div className="offer-preview-progress" role="status"><span className="offer-preview-spinner" aria-hidden="true"/><span>Loading PDF preview</span></div>}
+    {pdf ? <iframe src={pdf + '#view=FitH'} title={offer.state === 'issued' ? 'Issued PDF' : 'Draft PDF preview'}/> : !error && <div className="offer-preview-progress" role="status"><span className="offer-preview-spinner" aria-hidden="true"/><span>Loading PDF preview</span></div>}
     {(offer.voidReason || offer.revisionReason) && <p className="detail-alert">{offer.voidReason ? 'Void reason' : 'Revision reason'} · {offer.voidReason ?? offer.revisionReason}</p>}
-    {pdf && !offer.localReference && (offer.state === 'issued' || offer.state === 'draft' || offer.state === 'review') && staff.role === 'admin' && <DocumentRevision record={offer} busy={busy} onSubmit={onRevision}/>}
-    {pdf && <footer className="viewer-footer">
-      <a className="button" href={pdf} download={`AH-Offer-${offer.employee.code}-${offer.id.slice(0, 8)}.pdf`}>Download PDF</a>
-      {!offer.localReference && offer.state !== 'issued' && actions.filter(([name]) => nextOfferState(offer.state, name, staff.role)).map(([name, label]) =>
-        <button className="button primary" key={name} disabled={busy || !pdf} onClick={() => onAction(name)}>{label}</button>)}
-    </footer>}
+    {pdf && <div className="viewer-bar">
+      {!offer.localReference && (offer.state === 'issued' || offer.state === 'draft' || offer.state === 'review') && staff.role === 'admin' && <DocumentRevision record={offer} busy={busy} onSubmit={onRevision}/>}
+      <footer className="viewer-footer">
+        <a className="button" href={pdf} download={`AH-Offer-${offer.employee.code}-${offer.id.slice(0, 8)}.pdf`}>Download PDF</a>
+        {!offer.localReference && offer.state !== 'issued' && actions.filter(([name]) => nextOfferState(offer.state, name, staff.role)).map(([name, label]) =>
+          <button className="button primary" key={name} disabled={busy || !pdf} onClick={() => onAction(name)}>{label}</button>)}
+      </footer>
+    </div>}
   </dialog>;
 }

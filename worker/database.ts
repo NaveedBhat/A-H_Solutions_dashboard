@@ -1,6 +1,7 @@
 import type { Offer } from '../shared/domain';
 import type { ModuleRecord } from '../shared/modules';
 import { isLocalDemo, type Env } from './environment';
+import { isRoutine } from './auditPolicy';
 
 /**
  * Records live in Cloudflare D1 (see migrations/0001_init.sql). Each is a validated JSON snapshot plus a few indexed columns.
@@ -9,6 +10,9 @@ import { isLocalDemo, type Env } from './environment';
 type Stored<T> = { data: T; updateTime: string };
 export type Write = { collection: string; id: string; data: object; updateTime?: string; remove?: true };
 export class WriteConflict extends Error {}
+export const auditCollection = 'portalAudit';
+export type AuditEntry = { actor: string; action: string; recordId: string; at: string; detail?: string };
+type AuditRow = { id: number; at: string; actor: string; action: string; record_id: string; detail: string | null };
 
 export type Field = 'archiveOwner' | 'projectScope' | 'workflowState' | 'attendanceOwner' | 'employeeOwner' | 'period' | 'previousProject';
 const column: Record<Field, string> = {
@@ -72,8 +76,8 @@ export function database(env: Env) {
   }
 
   /** Newest first, 50 at a time. The cursor is opaque to callers. */
-  const projectRegisterFilter = (collection: string) => collection === 'portal_projects'
-    ? ` AND COALESCE(workflow_state, 'active') != 'inactive'${isLocalDemo(env) ? ` AND NOT (
+  const projectRegisterFilter = (collection: string, includeArchived = false) => collection === 'portal_projects'
+    ? `${includeArchived ? '' : " AND COALESCE(workflow_state, 'active') != 'inactive'"}${isLocalDemo(env) ? ` AND NOT (
       COALESCE(json_extract(snapshot, '$.input.client'), '') = 'Sample client'
       AND COALESCE(json_extract(snapshot, '$.input.manager'), '') = 'Sample manager'
       AND COALESCE(substr(json_extract(snapshot, '$.title'), 1, 15), '') = 'Merchant pilot '
@@ -133,6 +137,7 @@ export function database(env: Env) {
 
   /** Full-fidelity export page: each record with its id and ordering time, which cannot be rebuilt from the record alone. */
   async function dump(collection: string, cursor: string | null = null, size = 200) {
+    if (collection === auditCollection) return dumpAudit(cursor, size);
     const [at, after] = cursor ? cursor.split('|') : [];
     const keyset = cursor && at !== undefined && after !== undefined ? ' AND (sort_at < ? OR (sort_at = ? AND id < ?))' : '';
     const rows = await run<Row & { sort_at: string; id: string }>(
@@ -145,7 +150,11 @@ export function database(env: Env) {
 
   /** Row counts per collection, for the system panel. */
   async function counts() {
-    return run<{ collection: string; total: number }>('SELECT collection, COUNT(*) AS total FROM records GROUP BY collection ORDER BY collection');
+    const [rows, audit] = await Promise.all([
+      run<{ collection: string; total: number }>('SELECT collection, COUNT(*) AS total FROM records GROUP BY collection ORDER BY collection'),
+      run<{ total: number }>('SELECT COUNT(*) AS total FROM audit_log'),
+    ]);
+    return [...rows, { collection: auditCollection, total: Number(audit[0]?.total ?? 0) }].sort((a, b) => a.collection.localeCompare(b.collection));
   }
   async function ping() { await run('SELECT 1'); }
 
@@ -184,7 +193,7 @@ export function database(env: Env) {
     if (filter.to) { where.push('record_date <= ?'); values.push(filter.to); }
     if (filter.position) { where.push("json_extract(snapshot, '$.input.position') = ?"); values.push(filter.position); }
     const match = searchClause(filter.search, collection);
-    return (await run<Row>(`SELECT snapshot, rev FROM records WHERE ${where.join(' AND ')}${match.sql}${performanceDemoFilter(collection)}${agreementRegisterFilter(collection)}${projectRegisterFilter(collection)} ORDER BY sort_at DESC, id DESC LIMIT ?`, ...values, ...match.values, ALL_LIMIT)).map(row => parse<T>(row));
+    return (await run<Row>(`SELECT snapshot, rev FROM records WHERE ${where.join(' AND ')}${match.sql}${performanceDemoFilter(collection)}${agreementRegisterFilter(collection)}${projectRegisterFilter(collection, Boolean(filter.states?.includes('inactive')))} ORDER BY sort_at DESC, id DESC LIMIT ?`, ...values, ...match.values, ALL_LIMIT)).map(row => parse<T>(row));
   }
 
   async function todayOperations(date: string, projectIds: string[] | null, territories: string[] | undefined, attendance: boolean, reports: boolean) {
@@ -250,8 +259,15 @@ export function database(env: Env) {
    * Saves several records together, or none. A write without an updateTime creates a new record and fails if it exists;
    * a write with one updates only if the record is still at that revision. Either failure raises WriteConflict.
    */
-  async function commit(writes: Write[], guard?: D1PreparedStatement) {
+  async function commit(writes: Write[], guard?: D1PreparedStatement, after: D1PreparedStatement[] = []) {
     const statements = writes.flatMap(({ collection, id, data, updateTime, remove }) => {
+      if (collection === auditCollection && !remove) {
+        // Activity log entries go to their own small table, in the same all-or-nothing save as the change they describe.
+        const entry = data as AuditEntry;
+        if (isRoutine(entry.action)) return [];
+        return [db.prepare('INSERT INTO audit_log (at, actor, action, record_id, detail) VALUES (?, ?, ?, ?, ?)')
+          .bind(entry.at, entry.actor, entry.action, entry.recordId, entry.detail ?? null)];
+      }
       if (remove) {
         // A removal only succeeds if nobody changed the record since it was read; otherwise the whole batch is rolled back.
         return [
@@ -275,7 +291,7 @@ export function database(env: Env) {
       ];
     });
     try {
-      await db.batch(guard ? [guard, ...statements] : statements);
+      await db.batch([...(guard ? [guard] : []), ...statements, ...after]);
     } catch (error) {
       const message = error instanceof Error ? error.message : '';
       if (/UNIQUE|PRIMARY KEY|malformed JSON/i.test(message)) throw new WriteConflict();
@@ -283,6 +299,89 @@ export function database(env: Env) {
     }
   }
 
-  return { employeeChoices, todayOperations, total, issuedSince, get, list, all, query, find, countByState, recentIssued, issuedDocuments, commit, counts, ping, dump };
+  /** A raw statement for callers that need to delete in bulk inside the same all-or-nothing save. */
+  const statement = (sql: string, ...values: unknown[]) => db.prepare(sql).bind(...values);
+
+  const employeeCollections = ['portalOffers', 'portal_agreements', 'portal_payslips', 'portal_experience', 'portal_performance', 'portal_attendance', 'portal_reports'];
+  const employeeMatch = `(collection IN (${marks(employeeCollections.length)}) AND (json_extract(snapshot, '$.employee.id') = ? OR json_extract(snapshot, '$.input.employeeId') = ?))
+    OR (collection IN ('portalEmployment', 'portalAssignments') AND employee_owner = ?)`;
+  /** The statement that removes every record belonging to an employee, and the same records as a list (so their PDFs can be removed too). */
+  const employeeScope = (employeeId: string) => ({ sql: employeeMatch, values: [...employeeCollections, employeeId, employeeId, employeeId] });
+  async function employeeLinks(employeeId: string) {
+    const scope = employeeScope(employeeId);
+    return run<{ collection: string; id: string; objectKey: string | null; period: string | null; voidedAt: string | null; replacesId: string | null }>(
+      `SELECT collection, id, json_extract(snapshot, '$.objectKey') AS objectKey, json_extract(snapshot, '$.input.period') AS period,
+        json_extract(snapshot, '$.voidedAt') AS voidedAt, json_extract(snapshot, '$.replacesId') AS replacesId FROM records WHERE ${scope.sql}`, ...scope.values);
+  }
+  const removeEmployeeLinks = (employeeId: string) => { const scope = employeeScope(employeeId); return statement(`DELETE FROM records WHERE ${scope.sql}`, ...scope.values); };
+
+  const noMatches = (query: string, ...values: unknown[]) =>
+    statement(`SELECT CASE WHEN EXISTS (${query}) THEN json('write-conflict') ELSE 1 END`, ...values);
+
+  function guardEmployeeDeletion(employeeId: string, periods: string[]) {
+    const scope = employeeScope(employeeId);
+    // A concurrent payslip creation may introduce a period that the deletion did not revision-check.
+    return noMatches(`SELECT 1 FROM records WHERE collection = 'portal_payslips' AND (${scope.sql})
+      AND json_extract(snapshot, '$.voidedAt') IS NULL AND json_extract(snapshot, '$.replacesId') IS NULL
+      AND json_extract(snapshot, '$.input.period') NOT IN (SELECT value FROM json_each(?))`, ...scope.values, JSON.stringify(periods));
+  }
+
+  const projectEmployees = "collection = 'portalEmployees' AND json_extract(snapshot, '$.projectId') = ?";
+  const projectAccounts = "collection = 'portalStaff' AND EXISTS (SELECT 1 FROM json_each(snapshot, '$.projectIds') WHERE value = ?)";
+  const projectHistory = `collection NOT IN ('portal_projects', 'portal_government', 'portalEmployees', 'portalStaff')
+    AND (project_scope = ? OR previous_project = ? OR json_extract(snapshot, '$.input.projectId') = ?
+      OR json_extract(snapshot, '$.employee.projectId') = ? OR json_extract(snapshot, '$.before.projectId') = ?
+      OR json_extract(snapshot, '$.after.projectId') = ?)`;
+
+  const projectHistoryValues = (projectId: string) => Array<string>(6).fill(projectId);
+
+  /** Current assignments and historical records can both depend on a project. */
+  async function projectUsage(projectId: string) {
+    const counts = await Promise.all([
+      run<{ total: number }>(`SELECT COUNT(*) AS total FROM records WHERE ${projectEmployees}`, projectId),
+      run<{ total: number }>(`SELECT COUNT(*) AS total FROM records WHERE ${projectAccounts}`, projectId),
+      run<{ total: number }>(`SELECT COUNT(*) AS total FROM records WHERE ${projectHistory}`, ...projectHistoryValues(projectId)),
+    ]);
+    const [employees, accounts, history] = counts.map(rows => Number(rows[0]?.total ?? 0));
+    return { employees, accounts, history };
+  }
+
+  const guardProjectDeletion = (projectId: string) => noMatches(
+    `SELECT 1 FROM records WHERE (${projectHistory}) OR (${projectEmployees}) OR (${projectAccounts})`,
+    ...projectHistoryValues(projectId), projectId, projectId);
+
+  const auditItem = (row: AuditRow) => ({ id: String(row.id), actor: row.actor, action: row.action, recordId: row.record_id, at: row.at, ...(row.detail ? { detail: row.detail } : {}) });
+
+  /** The Activity log, newest first, 50 at a time. The cursor is the row number of the last entry seen. */
+  async function auditPage(cursor: string | null = null, size = PAGE) {
+    const before = /^\d+$/.test(cursor ?? '') ? Number(cursor) : null;
+    const rows = await run<AuditRow>(`SELECT id, at, actor, action, record_id, detail FROM audit_log${before === null ? '' : ' WHERE id < ?'} ORDER BY id DESC LIMIT ?`,
+      ...(before === null ? [] : [before]), size + 1);
+    const page = rows.slice(0, size);
+    return { items: page.map(auditItem), next: rows.length > size && page.length ? String(page.at(-1)!.id) : null };
+  }
+
+  async function auditSummary() {
+    const [row] = await run<{ total: number; oldest: string | null }>('SELECT COUNT(*) AS total, MIN(at) AS oldest FROM audit_log');
+    return { total: Number(row?.total ?? 0), oldest: row?.oldest ?? null };
+  }
+
+  /** Full-fidelity export of the Activity log in the same shape as every other collection, so backups and restores treat it alike. */
+  async function dumpAudit(cursor: string | null, size: number) {
+    const before = /^\d+$/.test(cursor ?? '') ? Number(cursor) : null;
+    const rows = await run<AuditRow>(`SELECT id, at, actor, action, record_id, detail FROM audit_log${before === null ? '' : ' WHERE id < ?'} ORDER BY id DESC LIMIT ?`,
+      ...(before === null ? [] : [before]), size + 1);
+    const page = rows.slice(0, size);
+    return { items: page.map(row => ({ id: String(row.id), sortAt: row.at, data: auditItem(row) as object })),
+      next: rows.length > size && page.length ? String(page.at(-1)!.id) : null };
+  }
+
+  /** Deletes Activity log entries older than the given time, from the database for good. Returns how many went. */
+  async function pruneAudit(before: string) {
+    const result = await db.prepare('DELETE FROM audit_log WHERE at < ?').bind(before).run();
+    return Number(result.meta.changes ?? 0);
+  }
+
+  return { auditPage, auditSummary, pruneAudit, statement, employeeLinks, removeEmployeeLinks, guardEmployeeDeletion, projectUsage, guardProjectDeletion, employeeChoices, todayOperations, total, issuedSince, get, list, all, query, find, countByState, recentIssued, issuedDocuments, commit, counts, ping, dump };
 }
 export type Database = ReturnType<typeof database>;

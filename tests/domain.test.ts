@@ -144,3 +144,150 @@ test('a draft that changes every agreement section is accepted, while ordinary f
   await assert.rejects(body(send()), (error: unknown) => error instanceof HttpError && error.status === 413);
   assert.deepEqual(await body(send(), 131_072), JSON.parse(payload));
 });
+
+import { auditCutoff, describeChanges, isRoutine, keepDays } from '../worker/auditPolicy';
+test('the Activity log skips routine work and names what changed', () => {
+  for (const action of ['attendance:check-in', 'attendance:check-out', 'create-attendance', 'create-reports']) assert.equal(isRoutine(action), true, action);
+  for (const action of ['add-employee', 'edit-employee', 'create-payslips', 'payslips:approved', 'delete-employees', 'attendance:accepted']) assert.equal(isRoutine(action), false, action);
+
+  const before = { name: 'A', title: 'Associate', status: 'Active', phone: '111', compensation: { model: 'fixed', base: 1 }, revision: 'x' };
+  const after = { name: 'A', title: 'Senior Associate', status: 'Inactive', phone: '222', compensation: { model: 'fixed', base: 2 }, revision: 'y' };
+  assert.equal(describeChanges(before, after), 'title: Associate → Senior Associate; status: Active → Inactive; phone; compensation');
+  assert.equal(describeChanges(before, { ...before, revision: 'z' }), '');
+});
+
+import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { database } from '../worker/database';
+import { deleteApi } from '../worker/deletion';
+import { payrollRun } from '../worker/payrollRuns';
+import type { Env } from '../worker/environment';
+/** A small stand-in for Cloudflare D1 that runs the real migration SQL, so the clean-up can be tried on real rows. */
+function stand_in(beforeBatch?: () => Promise<void>) {
+  const sqlite = new DatabaseSync(':memory:');
+  for (const file of ['0001_init.sql', '0002_audit_log.sql']) sqlite.exec(readFileSync(new URL('../migrations/' + file, import.meta.url), 'utf8'));
+  const prepare = (sql: string) => {
+    const statement = sqlite.prepare(sql);
+    const make = (values: unknown[]) => ({
+      all: async () => ({ results: statement.all(...(values as never[])) }),
+      run: async () => ({ meta: { changes: Number(statement.run(...(values as never[])).changes) } }),
+      bind: (...more: unknown[]) => make(more),
+    });
+    return make([]);
+  };
+  async function batch(statements: ReturnType<typeof prepare>[]) {
+    const before = beforeBatch;
+    beforeBatch = undefined;
+    await before?.();
+    sqlite.exec('BEGIN');
+    try {
+      for (const statement of statements) await statement.run();
+      sqlite.exec('COMMIT');
+    } catch (error) {
+      sqlite.exec('ROLLBACK');
+      throw error;
+    }
+  }
+  return { sqlite, env: { DB: { prepare, batch } } as unknown as Env };
+}
+test('Activity log entries older than 30 days are deleted from the database, newer ones stay', async () => {
+  const { sqlite, env } = stand_in();
+  const now = new Date('2026-12-13T12:00:00Z');
+  const ago = (days: number) => new Date(now.getTime() - days * 86_400_000).toISOString();
+  for (const [days, action] of [[400, 'delete-employees'], [45, 'add-employee'], [31, 'issued'], [29, 'edit-employee'], [1, 'delete-offers'], [0, 'void-document']] as const) {
+    sqlite.prepare('INSERT INTO audit_log (at, actor, action, record_id) VALUES (?, ?, ?, ?)').run(ago(days), 'staff-1', action, 'rec-' + days);
+  }
+  assert.equal(keepDays, 30);
+  assert.equal(auditCutoff(now), ago(30));
+  const db = database(env);
+  assert.equal(await db.pruneAudit(auditCutoff(now)), 3);
+  const left = sqlite.prepare('SELECT record_id FROM audit_log ORDER BY id').all().map(row => row.record_id);
+  assert.deepEqual(left, ['rec-29', 'rec-1', 'rec-0']);
+  assert.equal(await db.pruneAudit(auditCutoff(now)), 0);
+  assert.equal((await db.auditPage()).items.length, 3);
+  assert.deepEqual((await db.auditSummary()).total, 3);
+});
+
+const admin = { uid: 'admin', displayName: 'Admin', role: 'admin' as const, active: true, projectIds: [] };
+const removeRecord = (env: Env, type: string, id: string) => deleteApi(new Request('https://portal.test/api/delete', {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type, id }),
+}), env, admin);
+
+test('employee deletion rolls back when payroll locks immediately before it commits', async () => {
+  const period = '2026-12';
+  const { env } = stand_in(async () => {
+    assert.equal((await payrollRun(new Request('https://portal.test', { method: 'POST' }), env, admin, period)).status, 200);
+  });
+  const db = database(env);
+  for (const [collection, id, data, payPeriod] of [
+    ['portalEmployees', 'employee', { id: 'employee', name: 'Employee' }, null],
+    ['portal_payslips', 'slip', { id: 'slip', state: 'approved', input: { period, employeeId: 'employee' }, payroll: { net: 10000 } }, period],
+  ] as const) {
+    await env.DB.prepare('INSERT INTO records (collection, id, snapshot, sort_at, period) VALUES (?, ?, ?, ?, ?)')
+      .bind(collection, id, JSON.stringify(data), '2026-12-13', payPeriod).run();
+  }
+  await assert.rejects(removeRecord(env, 'employees', 'employee'), { status: 409 });
+  assert.ok(await db.get('portalEmployees', 'employee'));
+  assert.ok(await db.get('portal_payslips', 'slip'));
+  const run = (await db.get<{ state: string; count: number; net: number }>('portalPayrollRuns', period))?.data;
+  assert.equal(run?.state, 'locked');
+  assert.equal(run?.count, 1);
+  assert.equal(run?.net, 10000);
+});
+
+test('permanent document deletion requires a void and a project with agreement history is protected', async () => {
+  const { env } = stand_in();
+  const db = database(env);
+  const record = { id: 'document', state: 'issued' };
+  await db.commit([
+    { collection: 'portal_projects', id: 'project', data: { id: 'project', state: 'inactive' } },
+    { collection: 'portal_projects', id: 'unused', data: { id: 'unused', state: 'inactive' } },
+    { collection: 'portalOffers', id: 'document', data: record },
+    { collection: 'portal_agreements', id: 'document', data: { ...record, projectId: 'project' } },
+    { collection: 'portalOffers', id: 'voided', data: { ...record, id: 'voided', voidedAt: '2026-12-13' } },
+  ]);
+  for (const type of ['offers', 'agreements']) await assert.rejects(removeRecord(env, type, 'document'), { status: 409 });
+  await assert.rejects(removeRecord(env, 'projects', 'project'), { status: 409 });
+  assert.ok(await db.get('portal_agreements', 'document'));
+  assert.equal((await removeRecord(env, 'projects', 'unused')).status, 200);
+  assert.equal((await removeRecord(env, 'offers', 'voided')).status, 200);
+  assert.equal(await db.get('portalOffers', 'voided'), null);
+});
+
+import { crc32 as nodeCrc32 } from 'node:zlib';
+import { csvText } from '../src/csvFormat';
+import { buildZip, crc32 } from '../src/zip';
+test('a CSV report is clean: BOM, CRLF, safe quoting, plain numbers, and no spreadsheet formulas', () => {
+  const text = csvText([['Name', 'Net pay (INR)', 'Note'], ['Asha "A" Khan, Jr.', '14500.00', 'line one\nline two'], ['=HYPERLINK("http://x")', 7, '@SUM(A1)'], ['+91 98765 43210', null, '-cmd|calc'], ['Ünïcode ₹', 0.5, '']]);
+  assert.equal(text.charCodeAt(0), 0xfeff);
+  const lines = text.slice(1).split('\r\n');
+  assert.equal(lines[0], '"Name","Net pay (INR)","Note"');
+  assert.equal(lines[1], '"Asha ""A"" Khan, Jr.","14500.00","line one\nline two"');   // the line break stays inside the quoted cell
+  assert.equal(lines[2], `"'=HYPERLINK(""http://x"")",7,"'@SUM(A1)"`);   // formulas become text; numbers stay numbers
+  assert.equal(lines[3], '"+91 98765 43210","","\'-cmd|calc"');            // phone numbers stay as written
+  assert.equal(lines[4], '"Ünïcode ₹",0.5,""');
+  assert.equal(text.endsWith('\r\n'), true);
+});
+
+test('the full-report ZIP is a valid archive with every file intact', () => {
+  const files = [{ name: '00-README.txt', data: new TextEncoder().encode('Hello\r\nWorld ₹') }, { name: '01-Employees.csv', data: new TextEncoder().encode(csvText([['a', 'b'], ['1', '2']])) },
+    { name: '02-Empty.csv', data: new Uint8Array() }];
+  const zip = buildZip(files, new Date('2026-12-13T10:00:00'));
+  const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+  const end = zip.length - 22;
+  assert.equal(view.getUint32(end, true), 0x06054b50);
+  assert.equal(view.getUint16(end + 10, true), 3);
+  let at = view.getUint32(end + 16, true);
+  for (const file of files) {
+    assert.equal(view.getUint32(at, true), 0x02014b50);
+    const crc = view.getUint32(at + 16, true), size = view.getUint32(at + 24, true), nameLength = view.getUint16(at + 28, true), local = view.getUint32(at + 42, true);
+    assert.equal(new TextDecoder().decode(zip.subarray(at + 46, at + 46 + nameLength)), file.name);
+    assert.equal(size, file.data.length);
+    assert.equal(crc, crc32(file.data));
+    assert.equal(crc, nodeCrc32(file.data) >>> 0);                          // the checksum matches Node's own
+    assert.equal(view.getUint32(local, true), 0x04034b50);
+    const start = local + 30 + view.getUint16(local + 26, true);
+    assert.deepEqual(zip.subarray(start, start + size), file.data);
+    at += 46 + nameLength;
+  }
+});

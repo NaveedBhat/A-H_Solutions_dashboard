@@ -1,15 +1,18 @@
 import type { User } from 'firebase/auth';
 import { api, type PageResult } from './client';
 
-/** One CSV cell. Text that a spreadsheet could read as a formula is prefixed so it stays text. */
-const cell = (value: string) => '"' + (/^[\s﻿]*[=+\-@]/.test(value) ? "'" : '') + value.replaceAll('"', '""') + '"';
+export { csvText } from './csvFormat';
+import { csvText } from './csvFormat';
 
-export function downloadCsv(name: string, rows: string[][]) {
-  const file = new Blob(['﻿' + rows.map(row => row.map(cell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+export function saveFile(name: string, file: Blob) {
   const url = URL.createObjectURL(file);
   const link = document.createElement('a');
   link.href = url; link.download = name; link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function downloadCsv(name: string, rows: (string | number | null | undefined)[][]) {
+  saveFile(name, new Blob([csvText(rows)], { type: 'text/csv;charset=utf-8' }));
 }
 
 /** Every page of a register, not only the part on screen. */

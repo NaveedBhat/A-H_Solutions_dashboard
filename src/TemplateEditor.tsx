@@ -5,6 +5,7 @@ import { buildPdf } from './pdfClient';
 import { sampleAgreement, sampleExperience, sampleOffer } from '../documents/templateSamples';
 import { agreementRoles } from '../shared/modules';
 import { changedOnly, tagHelp, templateDocs, templateProblem, templateSections, type TemplateDoc, type TemplateOverrides, type TemplateSection, type TemplateSet } from '../documents/templates';
+import { ReportButton } from './ReportButton';
 
 type State = { id: TemplateDoc; version: number; overrides: TemplateOverrides; publishedAt?: string; publishedBy?: string; draft: TemplateOverrides | null; draftAt?: string; draftBy?: string };
 type History = { id: string; doc: TemplateDoc; version: number; publishedAt: string; publishedBy: string; note: string };
@@ -100,7 +101,8 @@ export function TemplateEditor({ user, initialDoc = 'offer' }: { user: User; ini
 
   return <section className="panel template-editor">
     <header className="panel-title"><div><h2>Document wording</h2><p>Save a draft, preview the PDF, then publish the wording when it’s ready.</p></div>
-      {doc === 'agreement' && <a className="button" href="#agreements">Back to Agreements</a>}</header>
+      <div className="actions"><ReportButton user={user} report="document-wording" label="Download history (CSV)"/>
+        {doc === 'agreement' && <a className="button" href="#agreements">Back to Agreements</a>}</div></header>
     <div className="template-tabs" role="tablist">{docs.map(key => <button key={key} role="tab" aria-selected={key === doc} className={key === doc ? 'tab active' : 'tab'}
       onClick={() => { if (!dirty || window.confirm('You have unsaved changes. Leave without saving?')) setDoc(key); }}>{templateDocs[key].title}</button>)}</div>
     <div className="template-body">

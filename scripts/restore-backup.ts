@@ -24,6 +24,17 @@ const statements: string[] = [];
 const counts: Record<string, number> = {};
 for (const [collection, items] of Object.entries(backup.collections)) {
   for (const entry of items) {
+    if (collection === 'portalAudit') {
+      // Row numbers are local to each database. Deduplicate by the event fields and let SQLite assign the row number.
+      const item = (backup.format === 2 ? entry.data : entry) as { at?: string; actor?: string; action?: string; recordId?: string; detail?: string };
+      if (!item.at || !item.action) throw new Error('An Activity log entry is missing its time or action; the backup may be damaged.');
+      const fields = [item.at, item.actor ?? '', item.action, item.recordId ?? '', item.detail ?? null].map(q);
+      statements.push(`INSERT INTO audit_log (at, actor, action, record_id, detail) SELECT ${fields.join(', ')}
+        WHERE NOT EXISTS (SELECT 1 FROM audit_log WHERE at = ${fields[0]} AND actor = ${fields[1]}
+          AND action = ${fields[2]} AND record_id = ${fields[3]} AND detail IS ${fields[4]});`);
+      counts[collection] = (counts[collection] ?? 0) + 1;
+      continue;
+    }
     // Format 2 carries the id and ordering time; older backups held bare records, so fall back to what the record itself says.
     const item = backup.format === 2 ? entry.data : (entry as unknown as Record<string, unknown>);
     const id = String(backup.format === 2 ? entry.id : ((item as { id?: string }).id ?? (item as { uid?: string }).uid ?? ''));

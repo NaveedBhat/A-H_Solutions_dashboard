@@ -1,5 +1,5 @@
 import { type FormEvent } from 'react';
-import { Archive, Pencil, X } from 'lucide-react';
+import { Archive, ArchiveRestore, Pencil, Trash2, X } from 'lucide-react';
 import type { ModuleRecord } from '../shared/modules';
 
 type Project = ModuleRecord<'projects'>;
@@ -53,13 +53,17 @@ export function ProjectForm({ existing, codes, busy, onSave, onCancel }: {
 
 const created = new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
 
-export function ProjectCards({ records, employees, busy, onOpen, onEdit, onArchive }: {
+export function ProjectCards({ records, employees, busy, archived = false, onOpen, onEdit, onArchive, onRestore, onDelete }: {
   records: Project[];
   employees: { projectId?: string }[];
   busy: boolean;
+  /** Archived projects show a Restore button and no Edit or Archive. */
+  archived?: boolean;
   onOpen: (record: Project) => void;
   onEdit?: (record: Project) => void;
   onArchive?: (record: Project) => void;
+  onRestore?: (record: Project) => void;
+  onDelete?: (record: Project) => void;
 }) {
   const counts = new Map<string, number>();
   for (const { projectId } of employees) {
@@ -68,7 +72,7 @@ export function ProjectCards({ records, employees, busy, onOpen, onEdit, onArchi
   return <div className="project-cards">{records.map(record => {
     const { code, title, client, territory, stage, notes, manager } = record.input;
     return <article className="panel project-card" key={record.id} data-record-id={record.id}>
-      <div className="project-card-meta"><span>{code}</span><span className={'status ' + (stage === 'Active' ? 'active' : '')}>{stage}</span></div>
+      <div className="project-card-meta"><span>{code}</span>{archived ? <span className="status">Archived</span> : <span className={'status ' + (stage === 'Active' ? 'active' : '')}>{stage}</span>}</div>
       <h2><button type="button" className="project-link" onClick={() => onOpen(record)}>{title}</button></h2>
       <p className="project-muted">{client} · {territory}</p>
       {notes && <p className="project-scope">{notes}</p>}
@@ -76,8 +80,10 @@ export function ProjectCards({ records, employees, busy, onOpen, onEdit, onArchi
         <div><p>Mgr: <strong>{manager}</strong>{onEdit && <> · {counts.get(record.id) ?? 0} staff</>}</p>
           <small className="project-muted">Created {created.format(new Date(record.createdAt))}</small></div>
         <div className="actions">
-          {onEdit && <button type="button" className="icon-button" title="Edit project" aria-label={'Edit ' + title} disabled={busy} onClick={() => onEdit(record)}><Pencil size={17}/></button>}
-          {onArchive && <button type="button" className="icon-button" title="Archive project" aria-label={'Archive ' + title} disabled={busy} onClick={() => onArchive(record)}><Archive size={17}/></button>}
+          {!archived && onEdit && <button type="button" className="icon-button" title="Edit project" aria-label={'Edit ' + title} disabled={busy} onClick={() => onEdit(record)}><Pencil size={17}/></button>}
+          {!archived && onArchive && <button type="button" className="icon-button" title="Archive project: hide it from this list (it can be restored)" aria-label={'Archive ' + title} disabled={busy} onClick={() => onArchive(record)}><Archive size={17}/></button>}
+          {archived && onRestore && <button type="button" className="button project-restore" title="Move back to Active projects" aria-label={'Restore ' + title} disabled={busy} onClick={() => onRestore(record)}><ArchiveRestore size={16}/> Restore</button>}
+          {onDelete && <button type="button" className="icon-button delete-action" title={archived ? 'Delete permanently' : 'Delete project permanently'} aria-label={'Delete ' + title} disabled={busy} onClick={() => onDelete(record)}><Trash2 size={17}/></button>}
         </div>
       </footer>
     </article>;

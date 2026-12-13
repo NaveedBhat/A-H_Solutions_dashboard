@@ -13,6 +13,8 @@ import { moduleApi, visibleProjects } from './modules';
 import { reviseDocument } from './documentVersions';
 import { UnsupportedDocumentText } from '../documents/typefaces';
 import { payrollRun } from './payrollRuns';
+import { deleteApi } from './deletion';
+import { auditCutoff } from './auditPolicy';
 import { employeeCollection, employeeProfile, employmentEntry } from './employees';
 import { health, system } from './system';
 import { templates } from './templates';
@@ -105,6 +107,13 @@ async function api(request: Request, env: Env) {
       .sort((a, b) => (b.issuedAt ?? '').localeCompare(a.issuedAt ?? '')).slice(0, 8)
       .map(record => ({ id: record.id, module: 'module' in record ? record.module : 'offers',
         title: record.employee?.name ?? 'Employee document', issuedAt: record.issuedAt })));
+  }
+  if (url.pathname === '/api/delete') return deleteApi(request, env, staff);
+  if (url.pathname === '/api/export-log' && request.method === 'POST') {
+    // A downloaded report holds personal and payroll data, so who took which report is recorded in the Activity log.
+    const { report, rows, files } = z.object({ report: z.string().regex(/^[a-z-]{2,30}$/), rows: z.number().int().min(0).max(10_000_000), files: z.number().int().min(1).max(50).optional() }).parse(await body(request));
+    await database(env).commit([audit(staff, 'export-report', report, `${rows.toLocaleString('en-IN')} rows${files ? ` in ${files} files` : ''}`)]);
+    return json({ logged: true });
   }
   const payroll = url.pathname.match(/^\/api\/payroll-runs\/([^/]+)$/);
   if (payroll) return payrollRun(request, env, staff, payroll[1]);
@@ -218,7 +227,7 @@ async function api(request: Request, env: Env) {
   return json({ error: 'API route was not found.' }, 404);
 }
 
-import { ZodError } from 'zod';
+import { z, ZodError } from 'zod';
 
 export default {
   async fetch(request: Request, env: Env) {
@@ -240,5 +249,9 @@ export default {
       console.error('Portal API request failed', error instanceof Error ? error.name : 'Unknown error');
       return json({ error: 'The portal service is temporarily unavailable.' }, 503);
     }
+  },
+  /** Runs every day (see "triggers" in wrangler.jsonc): deletes Activity log entries older than 30 days from the database. */
+  async scheduled(_event: ScheduledController, env: Env) {
+    await database(env).pruneAudit(auditCutoff());
   },
 } satisfies ExportedHandler<Env>;

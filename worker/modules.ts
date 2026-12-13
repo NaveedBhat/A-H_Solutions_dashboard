@@ -14,7 +14,7 @@ import { reviseDocument } from './documentVersions';
 
 const collection = (key: ModuleKey) => 'portal_' + key;
 const employeeCollection = 'portalEmployees';
-const action = z.object({ action: z.enum(['accept', 'request-correction', 'reject-correction', 'deactivate', 'restore', 'reassign', 'update', 'save-milestone', 'archive-project', 'remove-performance', 'remove-report', 'edit-report-count', 'remove-attendance', 'edit-attendance']), projectId: identifier.optional(), fields: z.unknown().optional() });
+const action = z.object({ action: z.enum(['accept', 'request-correction', 'reject-correction', 'deactivate', 'restore', 'reassign', 'update', 'save-milestone', 'archive-project', 'restore-project', 'remove-performance', 'remove-report', 'edit-report-count', 'remove-attendance', 'edit-attendance']), projectId: identifier.optional(), fields: z.unknown().optional() });
 
 function ensure(condition: unknown, status: number, message: string): asserts condition {
   if (!condition) throw new HttpError(status, message);
@@ -269,6 +269,10 @@ async function updateRecord(request: Request, env: Env, staff: Staff, key: Modul
   } else if (key === 'projects' && update.action === 'archive-project') {
     ensure(staff.role === 'admin', 403, 'Only administrators can archive projects.');
     record.state = 'inactive';
+  } else if (key === 'projects' && update.action === 'restore-project') {
+    ensure(staff.role === 'admin', 403, 'Only administrators can restore projects.');
+    ensure(record.state === 'inactive', 409, 'This project is not archived.');
+    record.state = 'active';
   } else if (key === 'projects' || key === 'government') {
     ensure(staff.role === 'admin' && update.action === 'update', 403, 'Only administrators can update projects.');
     const fields = moduleSchemas[key].parse(update.fields);
@@ -394,7 +398,7 @@ export async function moduleApi(request: Request, env: Env, staff: Staff) {
       const items = scoped ? await db.query<ModuleRecord>(collection(key), 'projectScope', await visibleProjects(db, staff))
         : await db.find<ModuleRecord>(collection(key), { states, project: filters.project, from: filters.from, to: filters.to, search: phrase, position });
       return json({ next: null, items: items.filter(record => {
-        if (key === 'projects' && record.state === 'inactive') return false;
+        if (key === 'projects' && record.state === 'inactive' && !states.includes('inactive')) return false;
         if (scoped && phrase.length >= 2 && ![record.title, record.employee?.name, record.employee?.code].join(' ').toLowerCase().includes(phrase)) return false;
         const date = 'date' in record.input ? record.input.date : undefined;
         return (!scoped || isFieldLeader(staff) || !record.territory || inScope(staff, record.projectId, record.territory))

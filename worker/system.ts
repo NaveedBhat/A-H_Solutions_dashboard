@@ -8,6 +8,7 @@ import { heldSections } from './features';
 import { audit } from './offers';
 import type { Env } from './environment';
 import { HttpError, json } from './http';
+import { auditCutoff, keepDays } from './auditPolicy';
 
 function ensure(condition: boolean, status: number, message: string): asserts condition { if (!condition) throw new HttpError(status, message); }
 
@@ -36,12 +37,16 @@ export async function system(request: Request, env: Env, staff: Staff, operation
     return json(note);
   }
   if (operation === 'audit' && request.method === 'GET') {
-    const page = await db.list<{ id: string; actor: string; action: string; recordId: string; at: string }>('portalAudit', url.searchParams.get('cursor'));
+    const cursor = url.searchParams.get('cursor');
+    // Entries older than 30 days are deleted on a daily schedule; clearing them here too means the screen never shows them.
+    if (!cursor) await db.pruneAudit(auditCutoff()).catch(error => console.error('Activity log clean-up failed', error instanceof Error ? error.name : 'error'));
+    const page = await db.auditPage(cursor);
     const names = new Map<string, string>();
     await Promise.all([...new Set(page.items.map(item => item.actor))].map(async uid => {
       names.set(uid, (await db.get<Staff>('portalStaff', uid))?.data.displayName ?? uid);
     }));
-    return json({ items: page.items.map(item => ({ ...item, actor: names.get(item.actor) ?? item.actor })), next: page.next });
+    return json({ items: page.items.map(item => ({ ...item, actor: names.get(item.actor) ?? item.actor })), next: page.next,
+      ...(cursor ? {} : { summary: { ...(await db.auditSummary()), keepDays } }) });
   }
   if (operation === 'backup' && request.method === 'GET') {
     // Raw records, 200 at a time. The browser stitches the pages into one file, so the heavy work happens there.

@@ -8,7 +8,9 @@ async function signIn(page: Page, account: 'admin' | 'hr' | 'field', hash = '') 
   await page.getByLabel('Work email').fill(account + '@example.test');
   await page.getByLabel('Password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+  // On a phone, signing out lives at the bottom of the Menu drawer, so the Menu button is the sign that sign-in worked.
+  const phone = (page.viewportSize()?.width ?? 1280) <= 700;
+  await expect(phone ? page.getByRole('button', { name: 'Menu', exact: true }) : page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
 }
 
 test('HR submits an offer, admin archives the exact PDF, and a fresh HR session retrieves it', async ({ browser, request }) => {
@@ -102,6 +104,11 @@ test('field staff see a restricted register on mobile', async ({ browser }) => {
     await page.getByRole('button', { name: 'Menu', exact: true }).click();
     await page.getByRole('link', { name: 'Overview', exact: true }).click();
     await expect(page.getByRole('heading', { name: /^Good (morning|afternoon|evening)/ })).toBeVisible();
+    // No sign-out in the top bar or the bottom dock on a phone; it sits at the bottom of the Menu drawer, with its text.
+    await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Menu', exact: true }).click();
+    await page.getByRole('button', { name: 'Sign Out', exact: true }).click();
+    await expect(page.getByLabel('Work email')).toBeVisible();
   } finally { await page.close(); }
 });
 

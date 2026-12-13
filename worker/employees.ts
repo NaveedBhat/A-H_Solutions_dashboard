@@ -5,6 +5,7 @@ import type { Env } from './environment';
 import { database, WriteConflict } from './database';
 import { body, HttpError, json } from './http';
 import { audit } from './offers';
+import { describeChanges } from './auditPolicy';
 
 export const employeeCollection = 'portalEmployees';
 
@@ -29,7 +30,7 @@ export async function employeeProfile(request: Request, env: Env, staff: Staff, 
     const employee = { ...stored.data, ...fields, revision: crypto.randomUUID() };
     await db.commit([
       { collection: employeeCollection, id, updateTime: stored.updateTime, data: employee },
-      employmentEntry(staff, employee, stored.data), audit(staff, 'edit-employee', id),
+      employmentEntry(staff, employee, stored.data), audit(staff, 'edit-employee', id, describeChanges(stored.data, employee)),
     ]);
     return json(employee);
   }

@@ -36,6 +36,10 @@ export const documentRevisionSchema = z.object({
   action: z.enum(['reissue', 'void', 'discard', 'delete-voided']), reason: z.string().trim().min(1).max(500),
 });
 export const documentStatus = (record: DocumentVersion) => record.voidedAt ? 'Voided' : record.supersededAt ? 'Superseded' : 'Issued';
+/** Everything an administrator can delete for good. */
+export const deleteTypes = ['offers', 'employees', 'projects', 'government', 'credentials', 'agreements', 'payslips', 'experience', 'attendance', 'performance', 'reports'] as const;
+export type DeleteType = (typeof deleteTypes)[number];
+export const deleteRequestSchema = z.object({ type: z.enum(deleteTypes), id: identifier });
 export const offerDraftSchema = z.object({ employeeId: identifier, letterDate: date });
 export const offerActionSchema = z.object({ action: z.enum(['submit', 'approve', 'issue']) });
 export type OfferAction = z.infer<typeof offerActionSchema>['action'];

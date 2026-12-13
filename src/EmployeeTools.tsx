@@ -1,9 +1,10 @@
 import { useState, type ChangeEvent } from 'react';
 import type { User } from 'firebase/auth';
-import { Download, Upload } from 'lucide-react';
+import { Upload } from 'lucide-react';
 import { employeeSchema, type Employee } from '../shared/domain';
 import { api } from './client';
-import { downloadCsv, fetchAll, fileDate, parseCsv } from './csv';
+import { downloadCsv, parseCsv } from './csv';
+import { ReportButton } from './ReportButton';
 
 const heading = ['Employee ID', 'Name', 'Job title', 'Department', 'Location', 'Manager', 'Project', 'Joining date (YYYY-MM-DD)', 'Status',
   'Pay model (fixed or target)', 'Base salary per month (INR)', 'Housing per month (INR)', 'Other allowances per month (INR)', 'Incentive per month (INR)', 'Monthly target (activations)'];
@@ -34,13 +35,6 @@ export function EmployeeTools({ user, onChanged }: { user: User; onChanged: () =
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
-  async function exportAll() {
-    setBusy(true); setError(''); setMessage('');
-    try {
-      const all = await fetchAll<Employee>(user, '/employees');
-      downloadCsv(`AH-employees-${fileDate()}.csv`, [heading, ...all.map(rowOf)]);
-    } catch (failure) { setError((failure as Error).message); } finally { setBusy(false); }
-  }
   function template() {
     downloadCsv('AH-employee-import-template.csv', [heading, ['EXAMPLE-001', 'Full name', 'Operations Associate', 'Operations', 'Srinagar', 'Manager name', 'Project name', '2026-01-05', 'Active', 'fixed', '20000', '5000', '3000', '', '']]);
   }
@@ -81,7 +75,7 @@ export function EmployeeTools({ user, onChanged }: { user: User; onChanged: () =
 
   return <div className="employee-tools">
     <div className="record-actions">
-      <button className="button" disabled={busy} onClick={() => void exportAll()}><Download size={17}/> Export CSV</button>
+      <ReportButton user={user} report="employees" label="Export CSV"/>
       <label className="button file-button"><Upload size={17}/> Import CSV<input type="file" accept=".csv,text/csv" onChange={event => void choose(event)} disabled={busy}/></label>
       <button className="text-link" onClick={template}>Download import template</button>
     </div>

@@ -7,6 +7,8 @@ import { canReadModule, type ModuleKey, type ModuleRecord } from '../shared/modu
 import { moduleCatalog } from './moduleCatalog';
 import { TodayOperations } from './TodayOperations';
 import { SystemPanel } from './SystemPanel';
+import { FullReportButton } from './ReportButton';
+import { fullReportKeys } from './reports';
 import { Empty, SkeletonList, shortDate, useLoad } from './ui';
 
 export type RecentDocument = { id: string; module: 'offers' | ModuleRecord['module']; title: string; issuedAt: string };
@@ -40,11 +42,12 @@ const today = () => new Intl.DateTimeFormat('en-IN', { weekday: 'long', day: 'nu
 
 function Tile({ icon: Icon, label, value, href, tone }: { icon: LucideIcon; label: string; value?: ReactNode; href?: string; tone?: 'alert' }) {
   const body = <>
-    <span className="tile-icon" aria-hidden="true"><Icon size={19}/></span>
-    {value !== undefined && <span className="tile-value">{value}</span>}
-    <span className="tile-label">{label}</span>
+    <span className="ov-kpi-label"><Icon size={14} aria-hidden="true"/>{label}</span>
+    {value !== undefined && <span className="ov-kpi-value">{value}</span>}
+    {href && <ArrowUpRight className="ov-kpi-go" size={14} aria-hidden="true"/>}
   </>;
-  return href ? <a className={'tile' + (tone ? ' ' + tone : '')} href={href}>{body}</a> : <div className={'tile' + (tone ? ' ' + tone : '')}>{body}</div>;
+  const className = 'ov-kpi' + (tone ? ' ' + tone : '');
+  return href ? <a className={className} href={href}>{body}</a> : <div className={className}>{body}</div>;
 }
 const Figure = ({ value }: { value: number | null | undefined }) => value === undefined ? <span className="skeleton tile-skeleton" aria-label="Loading"/> : <>{value ?? '–'}</>;
 
@@ -71,20 +74,39 @@ export function Overview({ user, staff, soon, offersInReview, offersLoading, onV
   const hour = Number(new Intl.DateTimeFormat('en-GB', { hour: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Kolkata' }).format(new Date()));
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
 
-  return <div className="overview">
-    <section className="welcome">
-      <div className="overview-welcome-copy">
-        <p className="welcome-date"><CalendarCheck size={15} aria-hidden="true"/>{today()}</p>
-        <h1>{greeting}, <span>{staff.displayName}</span></h1>
-        {people && (!hidden('employees') || !hidden('offers')) && <div className="welcome-actions">
-          {!hidden('employees') && <button className="button primary" onClick={() => onNavigate('#employees?new=1')}><Plus size={16}/> Add employee</button>}
-          {!hidden('offers') && <button className="button" onClick={() => onNavigate('#offers?new=1')}><FileText size={16}/> New offer letter</button>}
-        </div>}
-      </div>
-      <div className="overview-welcome-brand"><img src="/brand/sign-in-logo.webp" width="1200" height="675" alt="A&H Solutions"/></div>
-    </section>
+  const quickGroups = overviewGroups.map(group => ({ title: group.title, links: group.links.filter(link => !hidden(link.key) &&
+    (link.key === 'letterhead' ? people : canReadModule(link.key, staff.role, staff.uid))) })).filter(group => group.links.length);
+  const quick = quickGroups.length > 0 && <section className="panel ov-quick" aria-label="Quick access">
+    <header className="panel-title"><h2>Quick access</h2></header>
+    <div className="ov-quick-body">
+      {quickGroups.map(group => <div className="ov-quick-group" key={group.title}>
+        <h3>{group.title}</h3>
+        <ul>
+          {group.links.map(({ key, label, icon: Icon }) => <li key={key}><a href={'#' + key}>
+            <Icon size={15} aria-hidden="true"/><span>{label}</span><ArrowUpRight className="ov-quick-go" size={13} aria-hidden="true"/>
+          </a></li>)}
+        </ul>
+      </div>)}
+    </div>
+  </section>;
 
-    {staff.role !== 'field' && <div className={'tiles' + (people ? '' : ' two')}>
+  return <div className="overview ov">
+    <header className="ov-head">
+      <div className="ov-head-copy">
+        <p className="ov-date">{today()}</p>
+        <h1>{greeting}, <span>{staff.displayName}</span></h1>
+        {staff.role !== 'field' && ready && <p className={'ov-status' + (waiting ? '' : ' clear')} role="status">
+          <span className="ov-dot" aria-hidden="true"/>
+          {waiting ? `${waiting} ${waiting === 1 ? 'item needs' : 'items need'} your attention` : 'Everything is up to date'}
+        </p>}
+      </div>
+      {people && (!hidden('employees') || !hidden('offers')) && <div className="ov-actions">
+        {!hidden('employees') && <button className="button primary" onClick={() => onNavigate('#employees?new=1')}><Plus size={15}/> Add employee</button>}
+        {!hidden('offers') && <button className="button" onClick={() => onNavigate('#offers?new=1')}><FileText size={15}/> New offer letter</button>}
+      </div>}
+    </header>
+
+    {staff.role !== 'field' && <div className={'ov-kpis' + (people ? '' : ' two')}>
         <Tile icon={ClipboardList} label="Awaiting action" tone={ready && waiting ? 'alert' : undefined}
           value={<Figure value={queues.error ? null : ready ? waiting : undefined}/>}/>
         {people && !hidden('employees') && <Tile icon={Users} label="Employees" value={<Figure value={counts.error ? null : counts.data?.employees}/>} href="#employees"/>}
@@ -94,7 +116,7 @@ export function Overview({ user, staff, soon, offersInReview, offersLoading, onV
 
     <TodayOperations user={user}/>
 
-    {staff.role !== 'field' && <div className="overview-columns">
+    {staff.role !== 'field' && <div className="ov-main">
       <section className="panel overview-attention">
         <header className="panel-title"><h2>Needs attention</h2>
           {ready && <span className="overview-pending-total">{waiting} pending</span>}
@@ -106,51 +128,46 @@ export function Overview({ user, staff, soon, offersInReview, offersLoading, onV
                 {workload.map(queue => {
                   const Icon = queueIcon[queue.module] ?? FileText;
                   return <li key={queue.module}><a className="row-link" href={queue.href}>
-                    <span className="row-icon" aria-hidden="true"><Icon size={17}/></span>
+                    <span className="row-icon" aria-hidden="true"><Icon size={16}/></span>
                     <span className="row-main"><strong>{queue.title}</strong>
                       <span className="overview-workload-track" aria-hidden="true"><span style={{ width: (queue.count / (waiting || 1) * 100) + '%' }}/></span>
                     </span>
-                    <span className="count">{queue.count}</span><ChevronRight size={16} className="row-arrow" aria-hidden="true"/>
+                    <span className="count">{queue.count}</span><ChevronRight size={15} className="row-arrow" aria-hidden="true"/>
                   </a></li>;
                 })}
               </ul>}
       </section>
 
-      <section className="panel overview-recent">
-        <header className="panel-title"><h2>Recently issued</h2></header>
-        {recent.error ? <p className="empty" role="alert">{recent.error}</p>
-          : !recent.data ? <SkeletonList rows={4} label="Loading recent documents"/>
-            : recent.data.length === 0 ? <Empty icon={FileText} title="Nothing issued yet" hint="Documents appear here once they are issued."/>
-              : <ul className="queue">{recent.data.slice(0, showAllRecent ? recent.data.length : 4).map(item => { const Icon = documentIcon[item.module] ?? FileText; return <li key={item.id}>
-                <div className="row-link static">
-                  <span className="row-icon" aria-hidden="true"><Icon size={17}/></span>
-                  <span className="row-main"><strong>{item.title}</strong><span>{item.module === 'offers' ? 'Offer letter' : moduleCatalog[item.module].title} · {shortDate(item.issuedAt)}</span></span>
-                  <button type="button" className="button small overview-document-view" onClick={() => onView(item)}>View <ArrowUpRight size={13} aria-hidden="true"/></button></div></li>; })}</ul>}
-        {recent.data && recent.data.length > 4 && <div className="overview-recent-control">
-          <button className="button small" type="button" aria-expanded={showAllRecent} onClick={() => setShowAllRecent(value => !value)}>
-            {showAllRecent ? 'Show fewer documents' : 'Show more documents'}
-          </button>
-        </div>}
-      </section>
+      <div className="ov-side">
+        <section className="panel overview-recent">
+          <header className="panel-title"><h2>Recently issued</h2></header>
+          {recent.error ? <p className="empty" role="alert">{recent.error}</p>
+            : !recent.data ? <SkeletonList rows={4} label="Loading recent documents"/>
+              : recent.data.length === 0 ? <Empty icon={FileText} title="Nothing issued yet" hint="Documents appear here once they are issued."/>
+                : <ul className="queue">{recent.data.slice(0, showAllRecent ? recent.data.length : 4).map(item => { const Icon = documentIcon[item.module] ?? FileText; return <li key={item.id}>
+                  <div className="row-link static">
+                    <span className="row-icon" aria-hidden="true"><Icon size={16}/></span>
+                    <span className="row-main"><strong>{item.title}</strong><span>{item.module === 'offers' ? 'Offer letter' : moduleCatalog[item.module].title} · {shortDate(item.issuedAt)}</span></span>
+                    <button type="button" className="button small overview-document-view" onClick={() => onView(item)}>View <ArrowUpRight size={12} aria-hidden="true"/></button></div></li>; })}</ul>}
+          {recent.data && recent.data.length > 4 && <div className="overview-recent-control">
+            <button className="button small" type="button" aria-expanded={showAllRecent} onClick={() => setShowAllRecent(value => !value)}>
+              {showAllRecent ? 'Show fewer documents' : 'Show more documents'}
+            </button>
+          </div>}
+        </section>
+      </div>
     </div>}
 
-    <div className="overview-shortcut-panels">
-      {overviewGroups.map(group => {
-        const links = group.links.filter(link => !hidden(link.key) &&
-          (link.key === 'letterhead' ? people : canReadModule(link.key, staff.role, staff.uid)));
-        if (!links.length) return null;
-        return <section className="overview-shortcuts panel" key={group.title} aria-label={group.title}>
-          <header className="panel-title"><h2>{group.title}</h2></header>
-          <ul className="overview-shortcut-list">
-            {links.map(({ key, label, icon: Icon }) => <li key={key}><a href={'#' + key}>
-              <span className="overview-shortcut-icon"><Icon size={18} aria-hidden="true"/></span>
-              <span>{label}</span><ArrowUpRight size={15} aria-hidden="true"/>
-            </a></li>)}
-          </ul>
-        </section>;
-      })}
-    </div>
+    {quick}
 
     {staff.role === 'admin' && <details className="overview-system"><summary>System administration</summary><SystemPanel user={user}/></details>}
+
+    {fullReportKeys(staff, soon).length > 0 && <section className="panel ov-report-panel" aria-labelledby="ov-report-title">
+      <div className="ov-report-copy">
+        <h2 id="ov-report-title">Full report</h2>
+        <p>One ZIP file with a CSV for every page you can see, plus a README. It holds personal and payroll data, so keep it somewhere safe.</p>
+      </div>
+      <FullReportButton user={user} staff={staff} held={soon}/>
+    </section>}
   </div>;
 }

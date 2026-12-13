@@ -44,7 +44,8 @@ export function TodayOperations({ user }: { user: User }) {
   ] : [];
 
   return <section className="panel today-operations" aria-labelledby="today-operations-heading">
-    <header className="panel-title"><h2 id="today-operations-heading">Today’s operations</h2></header>
+    <header className="panel-title"><h2 id="today-operations-heading">Today’s operations</h2>
+      {data && <span className="today-live"><i aria-hidden="true"/>Refreshes every 30s</span>}</header>
     {error && <p role="status" className="today-operations-note">{error}{data ? ' Showing the last available counts.' : ''}</p>}
     {!data && !error && <p role="status" className="today-operations-note">Loading operations…</p>}
     {!!metrics.length && <div className="today-operations-grid">

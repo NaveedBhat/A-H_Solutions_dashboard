@@ -3,7 +3,8 @@
 ## What is stored where
 | What | Where | Protection |
 |---|---|---|
-| All records (people, offers, payslips, projects, attendance, audit) | Cloudflare D1 `ah-dashboard` | Point-in-time restore (Time Travel: 7 days free, 30 days paid) plus the downloadable backup below |
+| All records (people, offers, payslips, projects, attendance) | Cloudflare D1 `ah-dashboard` | Point-in-time restore (Time Travel: 7 days free, 30 days paid) plus the downloadable backup below |
+| Activity log (who did what, and when) | Cloudflare D1 `ah-dashboard`, its own small table `audit_log` | About 120 bytes per entry, deleted after 30 days. Included in the downloadable backup. Entries cannot be edited in the app |
 | Issued PDFs | R2 bucket `ah-dashboard-documents` | A second copy of every PDF in `ah-dashboard-backups`; each file has a SHA-256 checksum recorded when it was issued |
 | Company signature image | R2, `private/signatures/…` | Keep your own copy of the original PNG |
 | Sign-in accounts and passwords | Firebase Authentication (project `ahsolutions-dashboard`) | Google manages password storage. Staff roles live in D1, not in Firebase |
@@ -81,3 +82,13 @@ Administrators open **Administration → Staff access**.
 - **Change a role or revoke/restore access:** Edit access, then Save. It takes effect on the person's next request, and every change is in the Activity log.
 - **Safeguards:** you cannot change your own access (ask another administrator), and an administrator who has just lost access cannot save a change. If the person already has a Firebase sign-in, it is reused only when its email is verified.
 - `node scripts/seed-staff.mjs email "Name" admin|hr|payroll` still works as a fallback if no administrator can sign in.
+
+
+## Activity log: what is kept, and how it stays small
+
+- **What is logged:** changes and decisions: adding, editing, approving, issuing, voiding, deleting, payroll locks, access changes. Routine work (check-ins, check-outs, field reports, manual attendance entries) is **not** logged, because it already shows who made it and when on its own record.
+- **What an entry says:** who, what, which record, when, and a short note. An employee edit names the fields that changed (and old and new values for non-sensitive ones; pay and contact details are named, never copied). A deletion records the name of what was deleted.
+- **How long:** **30 days.** Older entries are deleted for good, from the Activity log screen and from the database. This happens automatically: a daily scheduled job (`triggers` in `wrangler.jsonc`, 21:30 UTC) and also each time an administrator opens the Activity log. Nothing needs to be done by hand.
+- **Keeping older history:** the full backup (System → Download full backup) includes the current log. Download it before an entry's 30 days are up if you need it later; once deleted, an entry cannot be brought back (a restore of an older backup would bring it back, and the next daily clean-up would remove it again).
+- **Deploying this change:** run `npm run db:migrate` **before** `npm run deploy`, and deploy straight after. The migration moves the existing entries into the new table. If any entry was written by the old version between the two steps, run the migration file once more (`npx wrangler d1 execute ah-dashboard --remote --file migrations/0002_audit_log.sql`); it only moves what is still in the old place. `npm run deploy` also registers the daily schedule.
+- **Restoring a backup:** `restore-backup.ts` puts the Activity log back into `audit_log`. Pass `--db ah-dashboard-local --env local` when rehearsing locally.

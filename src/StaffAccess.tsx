@@ -5,6 +5,7 @@ import { roles, type Role } from '../shared/domain';
 import { roleNames, type StaffAccount, type StaffProject } from '../shared/staffAccess';
 import { api, type PageResult } from './client';
 import { Empty, SkeletonTable, useLoad } from './ui';
+import { ReportButton } from './ReportButton';
 
 const route = '/staff-access';
 type StaffChange = { role: Role; active: boolean; project?: Pick<StaffProject, 'id' | 'module'> };
@@ -117,8 +118,9 @@ export default function StaffAccess({ user }: { user: User }) {
     <section className="panel">
       <header className="panel-title">
         <div><h2>Staff accounts</h2><p>Assign a role or revoke access to the portal.</p></div>
-        <button type="button" className="button primary" disabled={Boolean(editing) || loading}
-          onClick={() => { setEditing('new'); setNotice(''); }}><Plus size={17}/> Add staff</button>
+        <div className="actions"><ReportButton user={user} report="staff-access"/>
+          <button type="button" className="button primary" disabled={Boolean(editing) || loading}
+            onClick={() => { setEditing('new'); setNotice(''); }}><Plus size={17}/> Add staff</button></div>
       </header>
       {page.items.length > 0 && <div className="table-wrap stack"><table>
         <thead><tr><th scope="col">Staff member</th><th scope="col">Role</th><th scope="col">Access</th><th scope="col">Action</th></tr></thead>

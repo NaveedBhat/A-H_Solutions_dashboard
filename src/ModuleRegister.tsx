@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { ArrowUpRight, CalendarCheck, CircleCheck, Download, FilePenLine, FileText, Plus, Pencil, Search, Trash2, X } from 'lucide-react';
+import { Archive, ArrowUpRight, CalendarCheck, CircleCheck, Download, FilePenLine, FileText, Plus, Pencil, Search, Trash2, X } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { documentStatus, formatMoney, type OfferAction, type Staff } from '../shared/domain';
 import type { AgreementEmployee } from './AgreementForm';
 import { governmentAgreementRole, agreementRoles, formatWorkedHours, canCreateModule, canReadModule, isDocumentModule, isFieldLeader, type DesignationTemplate, type ModuleKey, type ModuleRecord } from '../shared/modules';
 import { useSearch } from './useSearch';
 import { Empty, SkeletonTable } from './ui';
-import { downloadCsv, fetchAll, fileDate } from './csv';
 import { api, type PageResult } from './client';
 import { finishIssue, pdfBlob } from './pdfClient';
 import { ModuleForm, performanceAchievement, performancePercentage, performanceThreshold, type AttendanceClockStatus, type ModuleOptions } from './ModuleForm';
@@ -18,6 +17,9 @@ import { Milestones, ProjectHistory } from './ProjectHistory';
 import { moduleCatalog, moduleStateLabels, recordValue } from './moduleCatalog';
 import { AgreementRegistryRow } from './AgreementRegistryRow';
 import { ProjectCards, ProjectForm } from './Projects';
+import { useDelete } from './DeleteRecord';
+import { ReportButton } from './ReportButton';
+import type { ReportKey } from './reports';
 
 const emptyPage = { items: [], next: null };
 const emptyOptions = { employees: [], projects: [] };
@@ -130,6 +132,14 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
 
   const [removedRecords, setRemovedRecords] = useState<ReadonlySet<string>>(new Set());
 
+  const del = useDelete(user, target => {
+    setRemovedRecords(previous => new Set([...previous, target.id]));
+    setData(previous => ({ ...previous, items: previous.items.filter(item => item.id !== target.id) }));
+    if (selected?.id === target.id) { setSelected(null); setForm(null); }
+    setNotice('Deleted permanently.');
+  });
+  const askDelete = (record: ModuleRecord) => del.ask({ type: module, id: record.id, name: record.title });
+
   function removePerformance(record: ModuleRecord<'performance'>) {
     if (!window.confirm(`Remove the performance entry for ${record.title} (${record.input.period})?`)) return;
     void mutate(async () => {
@@ -146,26 +156,22 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
     });
   }
 
-  function removeAttendance(record: ModuleRecord<'attendance'>) {
-    if (!window.confirm(`Remove attendance for ${record.title} on ${record.input.date}?`)) return;
-    void mutate(async () => {
-      await api(user, `${path}/${record.id}/action`, {
-        action: 'remove-attendance', fields: { updatedAt: record.updatedAt },
-      });
-      setRemovedRecords(previous => new Set([...previous, record.id]));
-      setData(previous => ({ ...previous, items: previous.items.filter(item => item.id !== record.id) }));
-      if (selected?.id === record.id) { setSelected(null); setForm(null); }
-      setNotice('Attendance entry removed.');
-    });
-  }
-
   function archiveProject(record: ModuleRecord<'projects'>) {
-    if (!window.confirm(`Archive "${record.title}"? It will be removed from the project cards. Existing assignments and records will be preserved.`)) return;
+    if (!window.confirm(`Archive "${record.title}"?\n\nIt moves out of this list into Projects → Archived, where you can restore it or delete it permanently. Its employees, assignments and records are kept.`)) return;
     void mutate(async () => {
       await api<ModuleRecord>(user, `${path}/${record.id}/action`, { action: 'archive-project' });
       setData(previous => ({ ...previous, items: previous.items.filter(item => item.id !== record.id) }));
       setSelected(current => current?.id === record.id ? null : current);
-      setNotice('Project archived.');
+      setNotice('Project archived. Find it under Archived projects, where you can restore or delete it.');
+    });
+  }
+
+  function restoreProject(record: ModuleRecord<'projects'>) {
+    void mutate(async () => {
+      await api<ModuleRecord>(user, `${path}/${record.id}/action`, { action: 'restore-project' });
+      setData(previous => ({ ...previous, items: previous.items.filter(item => item.id !== record.id) }));
+      setSelected(current => current?.id === record.id ? null : current);
+      setNotice('Project restored. It is back in Active projects.');
     });
   }
 
@@ -299,7 +305,7 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
     : data.items.filter(matchesText);
   const filtered = base.filter(record => {
     const date = 'date' in record.input ? record.input.date : '';
-    return (!agreementRegistry || !record.localReference) && !removedRecords.has(record.id) && (!activeFilters.has('project') || record.projectId === activeFilters.get('project'))
+    return !removedRecords.has(record.id) && (!activeFilters.has('project') || record.projectId === activeFilters.get('project'))
       && (!activeFilters.has('from') || date >= activeFilters.get('from')!)
       && (!activeFilters.has('to') || date <= activeFilters.get('to')!)
       && (!activeFilters.has('position') || (record as ModuleRecord<'agreements'>).input.position === activeFilters.get('position'))
@@ -308,29 +314,22 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
 
   if (!allowed) return <p className="error" role="status">Your role cannot access this register.</p>;
 
-  async function exportAll() {
-    await mutate(async () => {
-      const items = await fetchAll<ModuleRecord>(user, listPath);
-      downloadCsv(`AH-${module}-${fileDate()}.csv`, [['Record', ...config.columns.map(column => column.label), ...(attendance ? ['Unpaid Break (Minutes)', 'Hours Worked'] : []), 'Status'],
-        ...items.map(item => {
-          const input = (item as ModuleRecord<'attendance'>).input;
-          return [item.title, ...config.columns.map(column => String(attendance && column.key === 'checkOutDate' && input.checkOut ? input.checkOutDate ?? input.date : recordValue(item, column.key))),
-            ...(attendance ? [String(input.unpaidBreakMinutes ?? 0), formatWorkedHours(input)] : []), moduleStateLabels[item.state]];
-        })]);
-    });
-  }
-
   return <>
     <div className={agreementRegistry || certificateRegister || performance || attendance || credentials ? "module-intro employee-intro agreement-intro" : "module-intro"}><div>{agreementRegistry && <h1>{governmentOnly ? 'Government Projects Agreements' : 'Agreements'}</h1>}{experience && <h1>Experience &amp; Relieving Letters</h1>}{credentials && <h1>Team Leader (TL) &amp; ASM Dashboard Credentials</h1>}{attendance && <h1 className="attendance-heading"><CalendarCheck size={21}/> Daily Attendance</h1>}{performance && <h1>Performance Tracking &amp; Targets</h1>}{payslips && <h1>Payroll &amp; Monthly Payslips</h1>}{projects && <h1 className="project-heading">Company Projects &amp; Campaigns</h1>}<p>{governmentOnly ? 'Executive agreements with fixed 35% net profit share and no probation.' : performance ? 'Monitor monthly target achievement against the 80% threshold by employee, project, and reporting manager.' : config.description}</p></div><div className="actions">
       {governmentOnly && <span className="status">{data.items.length}{data.next ? ' +' : ''} saved</span>}
       {governmentOnly && <a className="button" href="#government?records=1">Project records &amp; milestones</a>}
       {agreementRegistry && staff.role === 'admin' && <a className="button" href="#templates?doc=agreement"><FilePenLine size={17}/> Edit template wording</a>}
-      {!projects && !experience && Boolean(data.items.length) && <button className="button" disabled={busy} onClick={() => void exportAll()}><Download size={17}/> Export all (CSV)</button>}
+      <ReportButton user={user} report={governmentOnly ? 'government-agreements' : (module as ReportKey)}/>
       {!governmentOnly && !certificateRegister && !performance && !attendance && !credentials && canCreateModule(module, staff.role) && <button className="button primary" disabled={busy} onClick={() => startForm('create')}><Plus size={17}/>{config.create}</button>}
     </div></div>
     {module === 'payslips' && <PayrollRun user={user} admin={staff.role === 'admin'} refresh={data}/>}
     {error && <p className="error" role="alert">{error}</p>}
     {notice && <p className="module-notice" role="status">{notice}</p>}
+    {projects && staff.role === 'admin' && <nav className="project-views" aria-label="Project list">
+      <a href="#projects" aria-current={queue === 'inactive' ? undefined : 'page'}>Active projects</a>
+      <a href="#projects?states=inactive" aria-current={queue === 'inactive' ? 'page' : undefined}><Archive size={15} aria-hidden="true"/> Archived projects</a>
+    </nav>}
+    {projects && queue === 'inactive' && <p className="project-archive-note">Archived projects are hidden from the Projects list. Nothing is lost: their employees, assignments and records are kept. <strong>Restore</strong> puts a project back in Active projects. <strong>Delete</strong> removes it from the database for good, and only works once no employee or field account is assigned to it.</p>}
     {(form || showExperienceForm || (governmentOnly && canCreateModule(module, staff.role))) && (projects ? <ProjectForm key={form + (selected?.id ?? '')}
       existing={(form === 'edit' ? selected : null) as ModuleRecord<'projects'> | null}
       codes={options.projects.map(project => project.code)} busy={busy || loading} onSave={save}
@@ -380,13 +379,19 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
           {staff.role === 'admin' && selected.state === 'correction' &&
             <button className="button" disabled={busy} onClick={() => update('reject-correction')}>Reject correction</button>}
         </div>}
+        {staff.role === 'admin' && <div className="record-actions">
+          <button type="button" className="button delete-action" disabled={busy} onClick={() => askDelete(selected)}><Trash2 size={16}/> Delete</button>
+        </div>}
       </section>)}
 
     {projects ? (loading ? <SkeletonTable columns={3}/> : <section aria-label="Project cards">
-      <ProjectCards records={filtered as ModuleRecord<'projects'>[]} employees={options.employees}
+      <ProjectCards records={filtered as ModuleRecord<'projects'>[]} employees={options.employees} archived={queue === 'inactive'}
         onOpen={openRecord} onEdit={canCreateModule(module, staff.role) ? record => startForm('edit', record) : undefined}
-        onArchive={staff.role === 'admin' ? archiveProject : undefined} busy={busy}/>
-      {!filtered.length && <Empty icon={FileText} title="No projects yet" hint="Projects appear here once they are added."/>}
+        onArchive={staff.role === 'admin' ? archiveProject : undefined} onRestore={staff.role === 'admin' ? restoreProject : undefined}
+        onDelete={staff.role === 'admin' ? askDelete : undefined} busy={busy}/>
+      {!filtered.length && (queue === 'inactive'
+        ? <Empty icon={Archive} title="No archived projects" hint="Use the archive icon on a project card to move it here. You can restore it or delete it permanently from this page."/>
+        : <Empty icon={FileText} title="No projects yet" hint="Projects appear here once they are added."/>)}
       {data.next && <button className="button more" disabled={busy} onClick={() => void loadMore()}>Load more</button>}
     </section>) : <section className={agreementRegistry ? 'panel agreement-registry' : attendance ? 'panel experience-registry attendance-log' : credentials ? 'panel experience-registry credentials-log' : certificateRegister || performance || credentials ? 'panel experience-registry' : 'panel'} ref={registry} tabIndex={agreementRegistry ? -1 : undefined}
       aria-labelledby="module-register-heading">
@@ -409,7 +414,7 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
           <option value="">All Roles</option>{agreementRoles.map(role => <option key={role}>{role}</option>)}
         </select>}
       </div></header>
-      {queue && <div className="record-actions"><span>Showing records awaiting action</span><a className="text-link" href={'#' + module}>View all records</a></div>}
+      {queue && !projects && <div className="record-actions"><span>Showing records awaiting action</span><a className="text-link" href={'#' + module}>View all records</a></div>}
       {filterable && !attendance && <form key={filters} className="record-actions" onSubmit={event => {
         event.preventDefault();
         const params = new URLSearchParams();
@@ -432,16 +437,7 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
             const demo = Boolean(record.localReference);
             return <AgreementRegistryRow key={record.id} record={record} demo={demo} busy={busy}
               onView={() => openRecord(record)} onDownload={() => downloadDocument(record, demo)}
-              onDelete={!demo && record.state === 'issued' && record.voidedAt && staff.role === 'admin' ? () => {
-                if (!window.confirm(`Permanently delete the voided agreement for ${record.title}?`)) return;
-                void mutate(async () => {
-                  await api(user, `${path}/${record.id}/revision`, { action: 'delete-voided', reason: 'Deleted from the agreements register.' });
-                  setRemovedRecords(previous => new Set(previous).add(record.id));
-                  setData(previous => ({ ...previous, items: previous.items.filter(item => item.id !== record.id) }));
-                  setSelected(previous => previous?.id === record.id ? null : previous);
-                  setNotice('Voided agreement deleted.');
-                });
-              } : undefined}
+              onDelete={staff.role === 'admin' && record.voidedAt ? () => askDelete(record) : undefined}
               onEdit={canEditAgreement(record) ? () => startForm('edit', record) : undefined}/>;
           })}</tbody>
         </table></div>}
@@ -463,6 +459,7 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
               <td data-label="Status" className={experience ? "experience-desktop-status" : undefined}><span className={`status ${record.state}`}>{record.localReference ? 'Sample' : record.state === 'issued' ? documentStatus(record) : moduleStateLabels[record.state]}</span></td>
               <td data-label="Actions"><div className="experience-row-actions">
                 <button className="button" onClick={() => openRecord(record)}>View</button>
+                {staff.role === 'admin' && <button type="button" className="icon-button delete-action" title="Delete" aria-label={'Delete ' + (experience ? 'experience letter' : 'payslip') + ' for ' + record.title} disabled={busy} onClick={() => askDelete(record)}><Trash2 size={16}/></button>}
                 <button className="button experience-download" aria-label={'Download letter for ' + record.title} disabled={busy} onClick={() => downloadDocument(record, record.localReference)}><Download size={16}/></button>
               </div></td>
             </tr>;
@@ -510,9 +507,9 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
                 {canCreateModule(module, staff.role) && !record.attendanceClockOpen && ['submitted', 'accepted'].includes(record.state) &&
                   <button className="icon-button" aria-label={'Edit attendance for ' + record.title} title="Edit attendance"
                     disabled={busy} onClick={() => startForm('edit', record)}><Pencil size={15}/></button>}
-                {staff.role === 'admin' && record.state === 'submitted' && <button className="icon-button performance-remove"
-                  aria-label={'Remove attendance for ' + record.title} title="Remove attendance" disabled={busy}
-                  onClick={() => removeAttendance(record)}><Trash2 size={16}/></button>}
+                {staff.role === 'admin' && <button className="icon-button delete-action performance-remove"
+                  aria-label={'Delete attendance for ' + record.title} title="Delete attendance" disabled={busy}
+                  onClick={() => askDelete(record)}><Trash2 size={16}/></button>}
               </div></td>
             </tr>;
           })}</tbody>
@@ -526,7 +523,8 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
               <td data-label="Role & Project"><strong>{record.input.position}</strong><small>{record.projectTitle}</small></td>
               <td data-label="Login Email">{record.input.email}</td>
               <td data-label="Status">{statusBadge(record.state)}</td>
-              <td data-label="Actions"><button className="button credentials-manage" onClick={() => openRecord(record)}>Manage</button></td>
+              <td data-label="Actions"><div className="performance-actions"><button className="button credentials-manage" onClick={() => openRecord(record)}>Manage</button>
+                {staff.role === 'admin' && <button type="button" className="icon-button delete-action" title="Delete account" aria-label={'Delete account for ' + record.title} disabled={busy} onClick={() => askDelete(record)}><Trash2 size={16}/></button>}</div></td>
             </tr>;
           })}</tbody>
         </table></div>}
@@ -536,7 +534,8 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
             <td data-label="Record"><strong>{record.title}</strong></td>
             {config.columns.map(column => <td key={column.key} data-label={column.label}>{recordValue(record, column.key)}</td>)}
             <td data-label="Status">{record.state === 'issued' ? <span className="status">{documentStatus(record)} · v{record.version ?? 1}</span> : statusBadge(record.state)}</td>
-            <td data-label="Action"><button className="table-link" onClick={() => openRecord(record)}>Open record <ArrowUpRight size={14}/></button></td>
+            <td data-label="Action"><div className="performance-actions"><button className="table-link" onClick={() => openRecord(record)}>Open record <ArrowUpRight size={14}/></button>
+              {staff.role === 'admin' && <button type="button" className="icon-button delete-action" title="Delete" aria-label={'Delete ' + record.title} disabled={busy} onClick={() => askDelete(record)}><Trash2 size={16}/></button>}</div></td>
           </tr>)}</tbody>
         </table></div>}
         {!filtered.length && (search.trim()
@@ -548,5 +547,6 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
         {data.next && <button className="button more" disabled={busy} onClick={() => void loadMore()}>Load more</button>}
       </>}
     </section>}
+    {del.dialog}
   </>;
 }

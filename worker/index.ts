@@ -31,7 +31,7 @@ function createOfferDraft(employee: Employee, letterDate: string, createdBy: str
 
 async function api(request: Request, env: Env) {
   const url = new URL(request.url);
-  if (url.pathname === '/api/employee-portal/session') return employeePortal(request, env);
+  if (url.pathname === '/api/employee-portal/session' || url.pathname === '/api/employee-portal/attendance') return employeePortal(request, env, url);
   const staff = await authenticate(request, env);
   if (!staff) throw new HttpError(401, 'An active staff account is required.');
   blockIfSoon(env, url.pathname, request.method);

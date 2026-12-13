@@ -161,6 +161,11 @@ async function attendanceClock(request: Request, db: Database, staff: Staff, url
     employeeId: identifier, action: z.enum(['check-in', 'check-out']),
   }).parse(await body(request)) : null;
   const employeeId = command?.employeeId ?? identifier.parse(url.searchParams.get('employee'));
+  return recordAttendanceClock(db, staff.uid, employeeId, command?.action);
+}
+
+export async function recordAttendanceClock(db: Database, uid: string, employeeId: string,
+  action?: 'check-in' | 'check-out', guard?: D1PreparedStatement) {
   const shift = await db.get<AttendanceClock>(attendanceClockCollection, employeeId);
 
   const now = new Date();
@@ -173,16 +178,16 @@ async function attendanceClock(request: Request, db: Database, staff: Staff, url
   const time = `${part('hour')}:${part('minute')}`;
   const timestamp = now.toISOString();
   const todayId = await deterministicId('attendance-', employeeId + '/' + date);
-  if (!command) {
+  if (!action) {
     if (shift) return json('open');
     return json(await db.get(collection('attendance'), todayId) ? 'recorded' : 'ready');
   }
 
   try {
-    if (command.action === 'check-out') {
+    if (action === 'check-out') {
       ensure(shift, 409, 'This employee has no open check-in.');
       const existing = await db.get<ModuleRecord<'attendance'>>(collection('attendance'), shift.data.recordId);
-      ensure(existing?.data.attendanceClockOpen, 409, 'The check-in is no longer open.');
+      ensure(existing?.data.attendanceClockOpen && existing.data.input.employeeId === employeeId, 409, 'The check-in is no longer open.');
       const record = { ...existing.data, updatedAt: timestamp, input: moduleSchemas.attendance.parse({
         ...existing.data.input, checkOut: time, checkOutDate: date,
       }) };
@@ -190,8 +195,8 @@ async function attendanceClock(request: Request, db: Database, staff: Staff, url
       await db.commit([
         { collection: collection('attendance'), id: record.id, updateTime: existing.updateTime, data: record },
         { collection: attendanceClockCollection, id: employeeId, data: {}, remove: true, updateTime: shift.updateTime },
-        audit(staff, 'attendance:check-out', record.id),
-      ]);
+        audit({ uid }, 'attendance:check-out', record.id),
+      ], guard);
       return json(record);
     }
 
@@ -203,7 +208,7 @@ async function attendanceClock(request: Request, db: Database, staff: Staff, url
     const id = todayId;
     const record: ModuleRecord<'attendance'> = {
       id, module: 'attendance', title: employee.name, state: 'submitted',
-      createdAt: timestamp, updatedAt: timestamp, createdBy: staff.uid,
+      createdAt: timestamp, updatedAt: timestamp, createdBy: uid,
       projectId: project.id, projectTitle: project.title, territory: project.input.territory,
       attendanceEmployee: { code: employee.code, manager: employee.manager ?? '' }, attendanceClockOpen: true,
       input: { employeeId, projectId: project.id, date, checkIn: time, attendance: 'Present', notes: '' },
@@ -211,8 +216,8 @@ async function attendanceClock(request: Request, db: Database, staff: Staff, url
     await db.commit([
       { collection: collection('attendance'), id, data: record },
       { collection: attendanceClockCollection, id: employeeId, data: { recordId: id } satisfies AttendanceClock },
-      audit(staff, 'attendance:check-in', id),
-    ]);
+      audit({ uid }, 'attendance:check-in', id),
+    ], guard);
     return json(record, 201);
   } catch (error) {
     if (error instanceof WriteConflict) throw new HttpError(409,

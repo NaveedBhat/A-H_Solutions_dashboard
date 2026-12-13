@@ -10,7 +10,7 @@ import { isLocalDemo, serverPdf, type Env } from './environment';
 
 export const offersCollection = 'portalOffers';
 /** An Activity log entry, saved together with the change it describes. `detail` is a short note: what changed, or what was deleted. */
-export function audit(actor: Staff, action: string, recordId: string, detail?: string) {
+export function audit(actor: Pick<Staff, 'uid'>, action: string, recordId: string, detail?: string) {
   return {
     collection: 'portalAudit', id: crypto.randomUUID(),
     data: { actor: actor.uid, action, recordId, at: new Date().toISOString(), ...(detail ? { detail: detail.slice(0, 400) } : {}) },

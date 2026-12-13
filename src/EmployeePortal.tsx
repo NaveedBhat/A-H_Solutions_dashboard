@@ -1,6 +1,7 @@
+import { EmployeeWorkspace } from './EmployeeWorkspace';
 import { useEffect, useState, type FormEvent } from 'react';
-import { confirmPasswordReset, onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, verifyPasswordResetCode } from 'firebase/auth';
-import { ArrowRight, LogOut } from 'lucide-react';
+import { confirmPasswordReset, onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, verifyPasswordResetCode, type User } from 'firebase/auth';
+import { ArrowRight } from 'lucide-react';
 import type { EmployeePortalSession } from '../shared/employeePortal';
 import { api, portalAuth } from './client';
 
@@ -9,6 +10,7 @@ const initialCode = new URLSearchParams(window.location.hash.slice(1)).get('setu
 if (initialCode) window.history.replaceState(null, '', window.location.pathname);
 
 export default function EmployeePortal() {
+  const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<EmployeePortalSession>();
   const [mode, setMode] = useState<'login' | 'recovery' | 'setup'>(initialCode ? 'setup' : 'login');
   const [busy, setBusy] = useState(false);
@@ -21,6 +23,7 @@ export default function EmployeePortal() {
     let sequence = 0;
     const unsubscribe = onAuthStateChanged(employeeAuth, async user => {
       const attempt = ++sequence;
+      setUser(user);
       setProfile(undefined);
       if (!user || mode === 'setup') {
         setChecking(false);
@@ -83,22 +86,17 @@ export default function EmployeePortal() {
     } finally { setBusy(false); }
   }
 
-  const title = profile ? 'Your workspace' : mode === 'setup' ? 'Set your password' : mode === 'recovery' ? 'Reset your password' : 'Employee sign-in';
+  if (profile && user) return <EmployeeWorkspace user={user} profile={profile} onSignOut={() => signOut(employeeAuth!)}/>;
+  const title = mode === 'setup' ? 'Set your password' : mode === 'recovery' ? 'Reset your password' : 'Employee sign-in';
   return <div className="employee-portal">
     <header className="employee-portal-header">
       <div><img src="/brand/logo-mark.webp" alt="" width="40" height="40"/><strong>A&amp;H Solutions</strong></div>
-      {profile && <button className="button" onClick={() => void signOut(employeeAuth!)}><LogOut size={16}/> Sign out</button>}
     </header>
-    <main className={profile ? 'employee-portal-workspace' : 'employee-portal-entry'}>
+    <main className="employee-portal-entry">
       <section aria-labelledby="employee-portal-title" className="employee-portal-card">
         <span className="employee-portal-label">Employee portal</span>
         <h1 id="employee-portal-title">{title}</h1>
-        {profile ? <dl className="employee-portal-profile">
-          <div><dt>Employee</dt><dd>{profile.name}</dd></div>
-          <div><dt>Employee ID</dt><dd>{profile.code}</dd></div>
-          <div><dt>Role</dt><dd>{profile.title}</dd></div>
-          <div><dt>Department</dt><dd>{profile.department}</dd></div>
-        </dl> : !employeeAuth ? <p role="alert">Employee sign-in is unavailable.</p> : checking ? <p role="status">Checking employee access…</p>
+        {!employeeAuth ? <p role="alert">Employee sign-in is unavailable.</p> : checking ? <p role="status">Checking employee access…</p>
           : <form key={mode} onSubmit={submit}>
             {mode !== 'setup' && <label>Work email<input name="email" type="email" required autoComplete="username"/></label>}
             {mode !== 'recovery' && <label>{mode === 'setup' ? 'New password' : 'Password'}

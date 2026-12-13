@@ -9,4 +9,28 @@ export type EmployeePortalSession = {
   name: string;
   title: string;
   department: string;
+  manager: string;
+  project: string;
+  location: string;
+  joiningDate: string;
+  status: string;
+};
+
+export type EmployeeAttendanceDay = {
+  date: string;
+  status: string;
+  review: 'Pending review' | 'Approved' | 'Correction requested';
+  checkIn?: string;
+  checkOut?: string;
+  checkOutDate?: string;
+  minutes?: number;
+  open: boolean;
+};
+
+export type EmployeeAttendance = {
+  today: string;
+  month: string;
+  assigned: boolean;
+  days: EmployeeAttendanceDay[];
+  current?: EmployeeAttendanceDay;
 };

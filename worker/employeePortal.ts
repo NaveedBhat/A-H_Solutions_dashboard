@@ -1,5 +1,9 @@
+import { attendanceElapsedMinutes, type ModuleRecord } from '../shared/modules';
+import type { EmployeeAttendanceDay } from '../shared/employeePortal';
+import { recordAttendanceClock } from './modules';
+import { heldSections } from './features';
 import { z } from 'zod';
-import { identifier, type Employee, type Staff } from '../shared/domain';
+import { businessDate, identifier, type Employee, type Staff } from '../shared/domain';
 import { employeePasswordSetup } from './credentials';
 import { database, WriteConflict } from './database';
 import { employeeCollection } from './employees';
@@ -63,9 +67,10 @@ export async function employeeAccess(request: Request, env: Env, staff: Staff, r
   return json({ state: invited.state, email, invitationCode }, 201);
 }
 
-export async function employeePortal(request: Request, env: Env) {
+export async function employeePortal(request: Request, env: Env, url: URL) {
   if (!employeePortalEnabled(env)) throw new HttpError(404, 'The employee portal is unavailable.');
-  if (request.method !== 'GET') throw new HttpError(405, 'This employee portal action is unavailable.');
+  const attendance = url.pathname.endsWith('/attendance');
+  if (request.method !== 'GET' && !(attendance && request.method === 'POST')) throw new HttpError(405, 'This employee portal action is unavailable.');
   const uid = await authenticatedUid(request, env);
   const denied = () => new HttpError(403, 'An active employee portal account is required.');
   if (!uid?.startsWith('employee-')) throw denied();
@@ -88,6 +93,39 @@ export async function employeePortal(request: Request, env: Env) {
       if (latest?.data.state !== 'active' || current?.updateTime !== employee.updateTime) throw denied();
     }
   }
-  const { code, name, title, department } = employee.data;
-  return json({ code, name, title, department });
+  if (!attendance) {
+    const { code, name, title, department, manager, project, location, joiningDate, status } = employee.data;
+    return json({ code, name, title, department, manager, project, location, joiningDate, status });
+  }
+  if (heldSections(env).includes('attendance')) throw new HttpError(403, 'Attendance is not available yet.');
+  if (request.method === 'POST') {
+    const { action } = z.object({ action: z.enum(['check-in', 'check-out']) }).strict().parse(await body(request));
+    const guard = db.statement(`SELECT CASE WHEN
+      EXISTS(SELECT 1 FROM records WHERE collection = ? AND id = ? AND rev = ?)
+      AND EXISTS(SELECT 1 FROM records WHERE collection = ? AND id = ?
+        AND json_extract(snapshot, '$.state') = 'active')
+      THEN 1 ELSE json('write-conflict') END`,
+      employeeCollection, employee.data.id, Number(employee.updateTime), employeeAccessCollection, uid);
+    if (action === 'check-in' && employee.data.status !== 'Active') throw new HttpError(409, 'Check-in is available when your employment status is active.');
+    const result = await recordAttendanceClock(db, uid, employee.data.id, action, guard);
+    return json({ saved: true }, result.status);
+  }
+  const today = businessDate();
+  const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).parse(url.searchParams.get('month') ?? today.slice(0, 7));
+  const rows = await env.DB.prepare(`SELECT snapshot FROM records WHERE collection = 'portal_attendance' AND attendance_owner = ?
+    AND (record_date BETWEEN ? AND ? OR record_date = ? OR json_extract(snapshot, '$.attendanceClockOpen') = 1)
+    ORDER BY record_date DESC, sort_at DESC`).bind(employee.data.id, month + '-01', month + '-31', today).all<{ snapshot: string }>();
+  const days = (rows.results ?? []).map(row => JSON.parse(row.snapshot) as ModuleRecord<'attendance'>)
+    .filter(record => !record.localReference && record.input.employeeId === employee.data.id)
+    .map((record): EmployeeAttendanceDay => {
+      const elapsed = attendanceElapsedMinutes(record.input);
+      return {
+        date: record.input.date, status: record.input.attendance, checkIn: record.input.checkIn, checkOut: record.input.checkOut,
+        checkOutDate: record.input.checkOutDate, open: Boolean(record.attendanceClockOpen),
+        minutes: elapsed === undefined ? undefined : Math.max(0, elapsed - (record.input.unpaidBreakMinutes ?? 0)),
+        review: record.state === 'accepted' ? 'Approved' : record.state === 'correction' ? 'Correction requested' : 'Pending review',
+      };
+    });
+  return json({ today, month, assigned: Boolean(employee.data.projectId && employee.data.status === 'Active'),
+    days: days.filter(day => day.date.startsWith(month)), current: days.find(day => day.open) ?? days.find(day => day.date === today) });
 }

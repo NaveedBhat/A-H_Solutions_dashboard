@@ -141,8 +141,8 @@ export function Overview({ user, staff, soon, offersInReview, offersLoading, onV
         {people && !hidden('projects') && <Tile icon={BriefcaseBusiness} label="Projects" value={<Figure value={counts.error ? null : counts.data?.projects}/>} href="#projects"/>}
       </div>}
 
-    {showPayroll && <PayrollSnapshot user={user}/>}
     <TodayOperations user={user}/>
+    {showPayroll && <PayrollSnapshot user={user}/>}
 
     {staff.role !== 'field' && <div className="ov-main">
       <section className="panel overview-attention">

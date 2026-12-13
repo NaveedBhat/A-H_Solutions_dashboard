@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { ArrowDownLeft, ArrowRight, ArrowUpRight, CalendarDays, ChevronLeft, ChevronRight, Clock3, LayoutGrid, LogOut, UserRound } from 'lucide-react';
 import type { EmployeeAttendance, EmployeeAttendanceDay, EmployeePortalSession } from '../shared/employeePortal';
 import { api } from './client';
+import { attendanceWorkLocations, type AttendanceWorkLocation } from '../shared/modules';
 
 const pages = [
   { id: 'overview', label: 'Overview', icon: LayoutGrid },
@@ -36,6 +37,8 @@ export function EmployeeWorkspace({ user, profile, onSignOut }: {
   const [notice, setNotice] = useState('');
   const [actionError, setActionError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [workLocation, setWorkLocation] = useState<AttendanceWorkLocation | ''>('');
+  const checkInDialog = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
     const update = () => setPage(readPage());
@@ -51,12 +54,13 @@ export function EmployeeWorkspace({ user, profile, onSignOut }: {
     return () => { active = false; };
   }, [user, month, version]);
 
-  async function save(action: 'check-in' | 'check-out') {
+  async function save(action: 'check-in' | 'check-out', location?: AttendanceWorkLocation) {
     setSaving(true);
     setActionError('');
     setNotice('');
     try {
-      await api(user, '/employee-portal/attendance', { action });
+      await api(user, '/employee-portal/attendance', { action, ...(location ? { workLocation: location } : {}) });
+      if (action === 'check-in') checkInDialog.current?.close();
       setNotice(action === 'check-in' ? 'Check-in recorded.' : 'Check-out recorded.');
     } catch (failure) {
       setActionError(failure instanceof Error ? failure.message : 'Attendance could not be saved.');
@@ -91,7 +95,7 @@ export function EmployeeWorkspace({ user, profile, onSignOut }: {
           <div><p>{today ? fullDate(today) : 'Employee overview'}</p><h1>Welcome, {profile.name.split(/\s+/)[0]}</h1><span>{profile.title} <i/> {profile.department}</span></div>
           <div className="employee-hero-id"><span>Employee ID</span><strong>{profile.code}</strong></div>
         </section> : <header className="employee-page-heading"><h1>{title}</h1>{today && page === 'attendance' && <p>Company time · Asia/Kolkata</p>}</header>}
-        {actionError && <p className="employee-feedback error" role="alert">{actionError}</p>}
+        {actionError && !checkInDialog.current?.open && <p className="employee-feedback error" role="alert">{actionError}</p>}
         {notice && page !== 'profile' && <p className="employee-feedback" role="status">{notice}</p>}
         {page === 'profile' ? <ProfileCard profile={profile} initials={initials} full/> : <>
           {error && <div className="employee-feedback" role="alert">{error} <button className="employee-text-action" onClick={() => refresh(value => value + 1)}>Retry</button></div>}
@@ -101,6 +105,7 @@ export function EmployeeWorkspace({ user, profile, onSignOut }: {
               {!data ? <p className="employee-muted" role={error ? undefined : 'status'}>{error ? 'Attendance unavailable' : 'Loading attendance…'}</p> :
                 <div className="employee-clock-body">
                   <p className={'employee-clock-state ' + (current?.open ? 'is-open' : '')}><span/>{current?.open ? 'Checked in' : current ? 'Attendance recorded' : 'No check-in recorded'}</p>
+                  {current?.workLocation && <p className="employee-muted">Work location · {current.workLocation}</p>}
                   {current && current.date !== data.today && <p className="employee-muted">Shift started {fullDate(current.date)}</p>}
                   <div className="employee-clock-times">
                     <div><ArrowDownLeft size={16}/><span>Check-in</span><strong>{current?.checkIn ?? '—'}</strong></div>
@@ -108,7 +113,14 @@ export function EmployeeWorkspace({ user, profile, onSignOut }: {
                     <div><Clock3 size={16}/><span>Time worked</span><strong>{duration(current?.minutes)}</strong></div>
                   </div>
                   {current?.open || (!current && data.assigned) ? <button className="employee-clock-action" disabled={saving || Boolean(error)}
-                    onClick={() => void save(current?.open ? 'check-out' : 'check-in')}>
+                    onClick={() => {
+                      if (current?.open) void save('check-out');
+                      else {
+                        setActionError('');
+                        setWorkLocation('');
+                        checkInDialog.current?.showModal();
+                      }
+                    }}>
                     {saving ? 'Saving…' : current?.open ? 'Check out' : 'Check in'} <ArrowRight size={17}/>
                   </button> : !current && <p className="employee-muted">Check-in requires an active employee profile and a project assignment.</p>}
                 </div>}
@@ -137,11 +149,33 @@ export function EmployeeWorkspace({ user, profile, onSignOut }: {
                 <h3>{fullDate(activeDate)}</h3>
                 {activeDay ? <><p className={'employee-day-status ' + dayTone(activeDay)}>{activeDay.open ? 'Checked in' : activeDay.status} · {activeDay.review}</p>
                   <dl><div><dt>Check-in</dt><dd>{activeDay.checkIn ?? '—'}</dd></div><div><dt>Check-out</dt><dd>{activeDay.checkOut ?? '—'}{activeDay.checkOutDate && activeDay.checkOutDate !== activeDay.date ? ' · ' + fullDate(activeDay.checkOutDate) : ''}</dd></div>
-                    <div><dt>Time worked</dt><dd>{duration(activeDay.minutes)}</dd></div></dl></> : <p className="employee-muted">No attendance recorded for this day.</p>}
+                    <div><dt>Time worked</dt><dd>{duration(activeDay.minutes)}</dd></div>
+                    {activeDay.workLocation && <div><dt>Work location</dt><dd>{activeDay.workLocation}</dd></div>}</dl></> : <p className="employee-muted">No attendance recorded for this day.</p>}
               </div>
             </div> : <p className="employee-muted">{error ? 'Calendar unavailable' : 'Loading calendar…'}</p>}
           </section>}
         </>}
+        <dialog ref={checkInDialog} className="employee-checkin-dialog" aria-labelledby="employee-checkin-title"
+          onCancel={event => { if (saving) event.preventDefault(); }} onClose={() => setActionError('')}>
+          <form onSubmit={event => {
+            event.preventDefault();
+            if (workLocation && !saving) void save('check-in', workLocation);
+          }}>
+            <h2 id="employee-checkin-title">Check in</h2>
+            <label>Where are you working?
+              <select value={workLocation} onChange={event => setWorkLocation(event.target.value as AttendanceWorkLocation | '')}
+                required disabled={saving}>
+                <option value="" disabled>Select work location</option>
+                {attendanceWorkLocations.map(location => <option key={location}>{location}</option>)}
+              </select>
+            </label>
+            {actionError && <p className="employee-feedback error" role="alert">{actionError}</p>}
+            <div className="employee-checkin-actions">
+              <button className="button" type="button" disabled={saving} onClick={() => checkInDialog.current?.close()}>Cancel</button>
+              <button className="button primary" type="submit" disabled={!workLocation || saving}>{saving ? 'Saving…' : 'Confirm check-in'}</button>
+            </div>
+          </form>
+        </dialog>
       </main>
     </div>
   </div>;

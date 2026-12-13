@@ -507,7 +507,8 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
             const hours = formatWorkedHours(record.input);
             return <tr key={record.id} data-record-id={record.id}>
               <td className="attendance-cell-date" data-label="Date">{date}{record.input.checkIn && <small>{record.input.checkIn}{record.input.checkOut && ' → ' + record.input.checkOut}</small>}
-                {record.input.checkOutDate && record.input.checkOutDate !== record.input.date && <small>Out {formatAttendanceDate(record.input.checkOutDate)}</small>}</td>
+                {record.input.checkOutDate && record.input.checkOutDate !== record.input.date && <small>Out {formatAttendanceDate(record.input.checkOutDate)}</small>}
+                {record.input.workLocation && <small>{record.input.workLocation}</small>}</td>
               <td className="attendance-cell-employee" data-label="Employee"><strong>{record.title}</strong><small>{record.attendanceEmployee?.code ?? employee?.label.split(' · ').at(-1)}</small></td>
               <td className="attendance-cell-project" data-label="Project & Manager">{record.projectTitle ?? '—'}
                 {(record.attendanceEmployee?.manager || employee?.manager) && <small>Mgr: {record.attendanceEmployee?.manager || employee?.manager}</small>}</td>

@@ -6,6 +6,8 @@ const notes = z.string().trim().max(900);
 export const reportRoles = ['FSC', 'TL', 'ASM'] as const;
 export const reportActivities = ['JioFiber activations', 'GPay merchant revisits'] as const;
 export const attendanceStatuses = ['Present', 'Absent', 'Half Day', 'Late', 'Leave'] as const;
+export const attendanceWorkLocations = ['Office', 'Work from home', 'Field / client site'] as const;
+export type AttendanceWorkLocation = typeof attendanceWorkLocations[number];
 const attendanceTime = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
 const minutesSinceMidnight = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
 
@@ -98,7 +100,7 @@ export const moduleSchemas = {
     { message: 'End date must follow the start date.' }),
   government: project,
   credentials: z.object({ title: label, email: z.email().max(250).transform(value => value.toLowerCase()), position: z.enum(['Team Leader', 'Area Sales Manager']), projectId: identifier }),
-  attendance: z.object({ employeeId: identifier, projectId: identifier, date, attendance: z.enum(attendanceStatuses), checkIn: attendanceTime.optional(), checkOut: attendanceTime.optional(), checkOutDate: date.optional(), unpaidBreakMinutes: z.number().int().min(0).max(1439).optional(), notes
+  attendance: z.object({ employeeId: identifier, projectId: identifier, date, attendance: z.enum(attendanceStatuses), workLocation: z.enum(attendanceWorkLocations).optional(), checkIn: attendanceTime.optional(), checkOut: attendanceTime.optional(), checkOutDate: date.optional(), unpaidBreakMinutes: z.number().int().min(0).max(1439).optional(), notes
   }).refine(input => (!input.checkOut && !input.checkOutDate) || attendanceElapsedMinutes(input) !== undefined,
     { message: attendanceTimeIssue, path: ['checkOut'] })
     .refine(input => (input.unpaidBreakMinutes ?? 0) <= (attendanceElapsedMinutes(input) ?? 0),

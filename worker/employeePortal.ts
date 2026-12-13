@@ -1,4 +1,4 @@
-import { attendanceElapsedMinutes, type ModuleRecord } from '../shared/modules';
+import { attendanceElapsedMinutes, attendanceWorkLocations, type ModuleRecord } from '../shared/modules';
 import type { EmployeeAttendanceDay } from '../shared/employeePortal';
 import { recordAttendanceClock } from './modules';
 import { heldSections } from './features';
@@ -99,7 +99,11 @@ export async function employeePortal(request: Request, env: Env, url: URL) {
   }
   if (heldSections(env).includes('attendance')) throw new HttpError(403, 'Attendance is not available yet.');
   if (request.method === 'POST') {
-    const { action } = z.object({ action: z.enum(['check-in', 'check-out']) }).strict().parse(await body(request));
+    const command = z.discriminatedUnion('action', [
+      z.object({ action: z.literal('check-in'), workLocation: z.enum(attendanceWorkLocations) }).strict(),
+      z.object({ action: z.literal('check-out') }).strict(),
+    ]).parse(await body(request));
+    const { action } = command;
     const guard = db.statement(`SELECT CASE WHEN
       EXISTS(SELECT 1 FROM records WHERE collection = ? AND id = ? AND rev = ?)
       AND EXISTS(SELECT 1 FROM records WHERE collection = ? AND id = ?
@@ -107,7 +111,8 @@ export async function employeePortal(request: Request, env: Env, url: URL) {
       THEN 1 ELSE json('write-conflict') END`,
       employeeCollection, employee.data.id, Number(employee.updateTime), employeeAccessCollection, uid);
     if (action === 'check-in' && employee.data.status !== 'Active') throw new HttpError(409, 'Check-in is available when your employment status is active.');
-    const result = await recordAttendanceClock(db, uid, employee.data.id, action, guard);
+    const result = await recordAttendanceClock(db, uid, employee.data.id, action, guard,
+      action === 'check-in' ? command.workLocation : undefined);
     return json({ saved: true }, result.status);
   }
   const today = businessDate();
@@ -121,7 +126,7 @@ export async function employeePortal(request: Request, env: Env, url: URL) {
       const elapsed = attendanceElapsedMinutes(record.input);
       return {
         date: record.input.date, status: record.input.attendance, checkIn: record.input.checkIn, checkOut: record.input.checkOut,
-        checkOutDate: record.input.checkOutDate, open: Boolean(record.attendanceClockOpen),
+        checkOutDate: record.input.checkOutDate, workLocation: record.input.workLocation, open: Boolean(record.attendanceClockOpen),
         minutes: elapsed === undefined ? undefined : Math.max(0, elapsed - (record.input.unpaidBreakMinutes ?? 0)),
         review: record.state === 'accepted' ? 'Approved' : record.state === 'correction' ? 'Correction requested' : 'Pending review',
       };

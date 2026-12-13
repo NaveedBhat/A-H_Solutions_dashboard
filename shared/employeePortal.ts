@@ -1,3 +1,5 @@
+import type { AttendanceWorkLocation } from './modules';
+
 export type EmployeePortalAccount = {
   state: 'not-invited' | 'invited' | 'active' | 'disabled';
   email?: string;
@@ -25,6 +27,7 @@ export type EmployeeAttendanceDay = {
   checkOutDate?: string;
   minutes?: number;
   open: boolean;
+  workLocation?: AttendanceWorkLocation;
 };
 
 export type EmployeeAttendance = {

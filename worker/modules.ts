@@ -1,7 +1,7 @@
 import { isLocalDemo } from './environment';
 import { z } from 'zod';
 import { businessDate, identifier, offerActionSchema, type Employee, type ProjectAssignment, type Staff } from '../shared/domain';
-import { allGovernmentProjectsId, allGovernmentProjectsLabel, governmentAgreementRole, agreementParticulars, agreementRoles, agreementTemplateCollection, designationTemplateSchema, calculatePay, canCreateModule, canReadModule, isDocumentModule, isFieldLeader, isModule, milestoneSchema, moduleSchemas, type DesignationTemplate, type ModuleInput, type ModuleKey, type ModuleRecord } from '../shared/modules';
+import { allGovernmentProjectsId, allGovernmentProjectsLabel, governmentAgreementRole, agreementParticulars, agreementRoles, agreementTemplateCollection, designationTemplateSchema, calculatePay, canCreateModule, canReadModule, isDocumentModule, isFieldLeader, isModule, milestoneSchema, moduleSchemas, type AttendanceWorkLocation, type DesignationTemplate, type ModuleInput, type ModuleKey, type ModuleRecord } from '../shared/modules';
 import { officialPdf, readUpload } from './archive';
 import { provisionFieldIdentity } from './credentials';
 import { serverPdf, type Env } from './environment';
@@ -165,7 +165,7 @@ async function attendanceClock(request: Request, db: Database, staff: Staff, url
 }
 
 export async function recordAttendanceClock(db: Database, uid: string, employeeId: string,
-  action?: 'check-in' | 'check-out', guard?: D1PreparedStatement) {
+  action?: 'check-in' | 'check-out', guard?: D1PreparedStatement, workLocation?: AttendanceWorkLocation) {
   const shift = await db.get<AttendanceClock>(attendanceClockCollection, employeeId);
 
   const now = new Date();
@@ -211,7 +211,7 @@ export async function recordAttendanceClock(db: Database, uid: string, employeeI
       createdAt: timestamp, updatedAt: timestamp, createdBy: uid,
       projectId: project.id, projectTitle: project.title, territory: project.input.territory,
       attendanceEmployee: { code: employee.code, manager: employee.manager ?? '' }, attendanceClockOpen: true,
-      input: { employeeId, projectId: project.id, date, checkIn: time, attendance: 'Present', notes: '' },
+      input: { employeeId, projectId: project.id, date, checkIn: time, attendance: 'Present', notes: '', ...(workLocation ? { workLocation } : {}) },
     };
     await db.commit([
       { collection: collection('attendance'), id, data: record },
@@ -348,7 +348,7 @@ async function updateRecord(request: Request, env: Env, staff: Staff, key: Modul
     ensure(fields.employeeId === original.employeeId && fields.date === original.date && fields.projectId === original.projectId,
       400, 'A correction cannot change the employee, project or date.');
     ensure(fields.notes, 400, 'Enter a reason for the correction.');
-    record.correction = { input: fields, requestedBy: staff.uid, requestedAt: now, previousState: record.state };
+    record.correction = { input: { ...fields, workLocation: original.workLocation }, requestedBy: staff.uid, requestedAt: now, previousState: record.state };
     record.state = 'correction';
   } else {
     ensure(staff.role === 'admin', 403, 'Administrator access required.');

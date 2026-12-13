@@ -1,3 +1,6 @@
+import { CalendarClock, Sunrise, Sunset } from 'lucide-react';
+import type { CSSProperties } from 'react';
+import { formatEmployeeTime } from './employeeTime';
 import type { EmployeeAttendanceDay, OfficeHours } from '../shared/employeePortal';
 import { attendanceElapsedMinutes } from '../shared/modules';
 
@@ -14,13 +17,24 @@ export function EmployeeShiftProgress({ schedule, date, time }: { schedule: Offi
   const span = end - start;
   const elapsed = Math.max(0, Math.min(span, timeMinutes(time) - start));
   const percent = Math.round(elapsed / span * 100);
+  const status = elapsed === span ? 'Office hours ended' : timeMinutes(time) < start ? 'Before office hours' : 'Office hours in progress';
   return <section className="employee-shift-progress" aria-label="Scheduled office hours">
-    <header><div><h3>Office hours</h3><p>{elapsedText(elapsed)} of {elapsedText(span)} elapsed</p></div><strong>{percent}%</strong></header>
-    <div className="employee-shift-track" role="progressbar" aria-label="Scheduled office hours elapsed"
-      aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
-      <span style={{ width: percent + '%' }}/>
+    <div className="employee-shift-overview">
+      <div className="employee-shift-description">
+        <h3><CalendarClock size={17} aria-hidden="true"/> Office hours <span className="employee-shift-zone">IST</span></h3>
+        <p className="employee-shift-phase">{status}</p>
+        <p className="employee-shift-elapsed"><strong>{elapsedText(elapsed)}</strong> of {elapsedText(span)} elapsed</p>
+      </div>
+      <div className="employee-shift-dial" style={{ '--shift-angle': elapsed / span + 'turn' } as CSSProperties}
+        role="progressbar" aria-label="Scheduled office hours elapsed" aria-valuemin={0} aria-valuemax={100}
+        aria-valuenow={percent} aria-valuetext={elapsedText(elapsed) + ' of ' + elapsedText(span) + ' elapsed'}>
+        <span aria-hidden="true">{percent}%</span>
+      </div>
     </div>
-    <div className="employee-shift-axis"><span>{schedule.start}</span><span>IST</span><span>{schedule.end}</span></div>
+    <dl className="employee-shift-axis">
+      <div><dt><Sunrise size={17} aria-hidden="true"/>Start</dt><dd>{formatEmployeeTime(schedule.start)}</dd></div>
+      <div><dt><Sunset size={17} aria-hidden="true"/>End</dt><dd>{formatEmployeeTime(schedule.end)}</dd></div>
+    </dl>
   </section>;
 }
 

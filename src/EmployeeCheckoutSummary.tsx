@@ -1,3 +1,4 @@
+import { formatEmployeeTime } from './employeeTime';
 import { useEffect, useState } from 'react';
 import { ArrowDownLeft, ArrowUpRight, MapPin } from 'lucide-react';
 import type { EmployeeAttendanceDay } from '../shared/employeePortal';
@@ -42,9 +43,9 @@ export function EmployeeCheckoutSummary({ shift, clockSample }: {
     </div>
     <dl className="employee-checkout-details">
       <div><dt><ArrowDownLeft size={15} aria-hidden="true"/> Checked in</dt>
-        <dd>{shift.checkIn ?? '—'}{overnight && shift.checkIn && <small>{dayFormatter.format(new Date(shift.date + 'T00:00:00+05:30'))}</small>}</dd></div>
+        <dd>{formatEmployeeTime(shift.checkIn)}{overnight && shift.checkIn && <small>{dayFormatter.format(new Date(shift.date + 'T00:00:00+05:30'))}</small>}</dd></div>
       <div><dt><ArrowUpRight size={15} aria-hidden="true"/> Check-out now</dt>
-        <dd>{checkOut} <small>IST</small></dd></div>
+        <dd>{formatEmployeeTime(checkOut)} <small>IST</small></dd></div>
       {shift.workLocation && <div className="employee-checkout-location"><dt><MapPin size={15} aria-hidden="true"/> Work location</dt><dd>{shift.workLocation}</dd></div>}
     </dl>
     {breakMinutes > 0 && <p className="employee-checkout-break">{breakMinutes} min recorded unpaid break deducted</p>}

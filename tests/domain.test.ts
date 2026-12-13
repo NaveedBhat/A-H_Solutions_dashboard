@@ -1,3 +1,4 @@
+import { reportDayStatus, leaveStatus, type LeaveRequest } from '../shared/employeeLeave';
 import { closeDueEmployeeShifts } from '../worker/employeePortal';
 import { nextOfficeCheckIn, upcomingOfficeWindow } from '../shared/officeClock';
 import { attendanceElapsedMinutes, calculatePay, formatWorkedHours } from '../shared/modules';
@@ -394,4 +395,18 @@ test('scheduled checkout saves the office cutoff once and clears the active cloc
   assert.equal(await db.get('portalAttendanceClocks', employeeId), null);
   await closeDueEmployeeShifts(env);
   assert.deepEqual(await db.get('portal_attendance', id), closed);
+});
+
+
+test('leave decisions preserve actual attendance and distinguish absence from auto-approved leave', () => {
+  const request: LeaveRequest = { id: 'r1', employeeId: 'e1', employeeName: 'Employee', date: '2026-12-14',
+    type: 'Paid', reason: 'Personal', state: 'pending', updatedAt: '2026-12-14T05:00:00Z' };
+  const day = { date: request.date, today: '2026-12-15', joiningDate: '2026-12-01', workdays: [1, 2, 3, 4, 5], holidays: [] };
+  assert.equal(leaveStatus(request, day.today), 'Auto-approved');
+  assert.equal(reportDayStatus({ ...day, request }), 'On Leave');
+  assert.equal(reportDayStatus({ ...day, today: request.date, request }), 'Pending');
+  assert.equal(reportDayStatus({ ...day, request: { ...request, state: 'rejected' } }), 'Absent');
+  assert.equal(reportDayStatus({ ...day, recorded: 'Late', request }), 'Late');
+  assert.equal(reportDayStatus({ ...day, holidays: [day.date], request }), 'Holiday');
+  assert.equal(reportDayStatus({ ...day, date: '2026-12-13' }), 'Day Off');
 });

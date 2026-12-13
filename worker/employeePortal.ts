@@ -1,3 +1,5 @@
+import { submitProfileCorrection } from './profileCorrections';
+import { employeeLeave } from './employeeLeave';
 import { nextOfficeCheckIn, upcomingOfficeWindow } from '../shared/officeClock';
 import { attendanceElapsedMinutes, attendanceWorkLocations, type ModuleRecord } from '../shared/modules';
 import { defaultEmployeeBreakPolicy, employeeMealDurations, employeePresenceDurations, type EmployeeBreakPolicy, type EmployeeAttendance, type EmployeeAttendanceDay, type EmployeePresence, type OfficeHours } from '../shared/employeePortal';
@@ -136,7 +138,10 @@ export async function employeePortal(request: Request, env: Env, url: URL) {
   if (!employeePortalEnabled(env)) throw new HttpError(404, 'The employee portal is unavailable.');
   const attendance = url.pathname.endsWith('/attendance');
   const presence = url.pathname.endsWith('/presence');
-  if (request.method !== 'GET' && !((attendance || presence) && request.method === 'POST')) throw new HttpError(405, 'This employee portal action is unavailable.');
+  const correction = url.pathname.endsWith('/profile-corrections');
+  const leave = url.pathname.endsWith('/leave');
+  if (correction && request.method !== 'POST') throw new HttpError(405, 'Use POST to submit a profile correction.');
+  if (request.method !== 'GET' && !((attendance || presence || leave || correction) && request.method === 'POST')) throw new HttpError(405, 'This employee portal action is unavailable.');
   const uid = await authenticatedUid(request, env);
   const denied = () => new HttpError(403, 'An active employee portal account is required.');
   if (!uid?.startsWith('employee-')) throw denied();
@@ -159,9 +164,9 @@ export async function employeePortal(request: Request, env: Env, url: URL) {
       if (latest?.data.state !== 'active' || current?.updateTime !== employee.updateTime) throw denied();
     }
   }
-  if (!attendance && !presence) {
+  if (!attendance && !presence && !leave && !correction) {
     const { code, name, title, department, manager, project, location, joiningDate, status } = employee.data;
-    return json({ code, name, title, department, manager, project, location, joiningDate, status });
+    return json({ code, name, title, department, manager, project, location, joiningDate, status, email: employee.data.email });
   }
   const guard = db.statement(`SELECT CASE WHEN
       EXISTS(SELECT 1 FROM records WHERE collection = ? AND id = ? AND rev = ?)
@@ -169,6 +174,8 @@ export async function employeePortal(request: Request, env: Env, url: URL) {
         AND json_extract(snapshot, '$.state') = 'active')
       THEN 1 ELSE json('write-conflict') END`,
       employeeCollection, employee.data.id, Number(employee.updateTime), employeeAccessCollection, uid);
+  if (correction) return submitProfileCorrection(request, db, employee.data, guard, uid);
+  if (leave) return employeeLeave(request, db, employee.data, guard, uid);
   if (presence) {
     const collection = 'portalEmployeePresence';
     const [stored, configured] = await Promise.all([

@@ -1,3 +1,5 @@
+import { adminProfileCorrections } from './profileCorrections';
+import { adminLeave } from './employeeLeave';
 import { closeDueEmployeeShifts, employeeAccess, employeePortal, employeeSettingsApi } from './employeePortal';
 import { businessDate, employeeSchema, identifier, offerActionSchema, offerDraftSchema, offerReviewStates, type Employee, type Offer } from '../shared/domain';
 import { employeePortalEnabled, serverPdf, type Env } from './environment';
@@ -31,7 +33,7 @@ function createOfferDraft(employee: Employee, letterDate: string, createdBy: str
 
 async function api(request: Request, env: Env) {
   const url = new URL(request.url);
-  if (url.pathname === '/api/employee-portal/session' || url.pathname === '/api/employee-portal/attendance' || url.pathname === '/api/employee-portal/presence') return employeePortal(request, env, url);
+  if (url.pathname === '/api/employee-portal/session' || url.pathname === '/api/employee-portal/attendance' || url.pathname === '/api/employee-portal/presence' || url.pathname === '/api/employee-portal/leave' || url.pathname === '/api/employee-portal/profile-corrections') return employeePortal(request, env, url);
   const staff = await authenticate(request, env);
   if (!staff) throw new HttpError(401, 'An active staff account is required.');
   blockIfSoon(env, url.pathname, request.method);
@@ -42,6 +44,10 @@ async function api(request: Request, env: Env) {
   if (url.pathname === '/api/session' && request.method === 'GET') return json({ ...staff, heldSections: heldSections(env), pdfMode: serverPdf(env) ? 'server' : 'browser', employeePortalEnabled: employeePortalEnabled(env) });
   if (url.pathname === '/api/office-hours') return employeeSettingsApi(request, env, staff, 'office-hours');
   if (url.pathname === '/api/break-policy') return employeeSettingsApi(request, env, staff, 'break-policy');
+  if (employeePortalEnabled(env) && ['/api/leave-requests', '/api/leave-policy'].includes(url.pathname) && ['GET', 'POST'].includes(request.method)) {
+    return adminLeave(request, env, staff, url.pathname.endsWith('/leave-policy'));
+  }
+  if (employeePortalEnabled(env) && url.pathname === '/api/profile-corrections') return adminProfileCorrections(request, env, staff);
   const employeeAccessRoute = url.pathname.match(/^\/api\/employee-access\/([^/]+)$/);
   if (employeeAccessRoute) return employeeAccess(request, env, staff, employeeAccessRoute[1]);
   const staffRoute = url.pathname.match(/^\/api\/staff-access(?:\/([^/]+))?$/);

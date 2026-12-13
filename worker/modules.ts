@@ -216,7 +216,7 @@ export async function recordAttendanceClock(db: Database, uid: string, employeeI
       createdAt: timestamp, updatedAt: timestamp, createdBy: uid,
       projectId: project.id, projectTitle: project.title, territory: project.input.territory,
       attendanceEmployee: { code: employee.code, manager: employee.manager ?? '' }, attendanceClockOpen: true,
-      input: { employeeId, projectId: project.id, date: shiftDate, checkIn: time, attendance: 'Present', notes: '',
+      input: { employeeId, projectId: project.id, date: shiftDate, checkIn: time, attendance: officeWindow && now.getTime() >= officeWindow.startsAt + 60_000 ? 'Late' : 'Present', notes: '',
         ...(shiftDate !== date ? { checkInDate: date } : {}), ...(workLocation ? { workLocation } : {}),
         ...(officeWindow ? { officeWindow: { startsAt: officeWindow.startsAt, endsAt: officeWindow.endsAt } } : {}) },
     };

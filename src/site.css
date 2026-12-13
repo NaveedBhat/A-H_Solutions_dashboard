@@ -1742,3 +1742,73 @@ a.ov-kpi:focus-visible { outline-color: #f2c94f; outline-offset: -3px; }
   .ov-report-actions { flex: 1 1 100%; justify-content: stretch; }
   .ov-report-actions .ov-report { flex: 1 1 100%; min-height: 46px; }
 }
+
+.employee-profile-sidebar { display: grid; gap: .65rem; min-width: 0; }
+.employee-record-disclosure {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #f7f9fb;
+}
+.employee-record-disclosure > summary {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  min-height: 44px;
+  padding: .55rem .75rem;
+  cursor: pointer;
+  color: var(--ink);
+  font-size: .82rem;
+  font-weight: 750;
+  list-style: none;
+}
+.employee-record-disclosure > summary::-webkit-details-marker { display: none; }
+.employee-record-disclosure > summary:hover { background: #edf3f7; }
+.employee-record-disclosure > summary svg { flex: none; color: #426783; }
+.employee-record-disclosure > summary svg:last-child { margin-inline-start: auto; }
+.employee-record-disclosure[open] > summary svg:last-child { transform: rotate(180deg); }
+.employee-record-disclosure-body { display: grid; gap: .65rem; padding: .75rem; border-top: 1px solid var(--line); }
+.employee-record-access { background: #f1f8f6; border-color: #d4e7df; }
+.employee-record-access > summary svg { color: #236857; }
+.employee-access-state {
+  margin-inline-start: auto;
+  padding: .18rem .4rem;
+  border-radius: 6px;
+  background: #e5ebf0;
+  color: #405365;
+  font-size: .68rem;
+  line-height: 1.2;
+  text-align: center;
+}
+.employee-access-state[data-state="active"] { background: #d9eee5; color: #176145; }
+.employee-access-state[data-state="invited"] { background: #f5eacb; color: #77500e; }
+.employee-record-access > summary svg:last-child { margin-inline-start: 0; }
+.employee-access-email dd { overflow-wrap: anywhere; }
+.employee-tools.employee-record-disclosure { display: block; margin-bottom: 0; }
+.employee-tools .record-actions .button { min-height: 44px; }
+@media (max-width: 700px) {
+  .employee-tools .record-actions > button:last-child { grid-column: 1 / -1; }
+  .employee-record-disclosure > summary { gap: .4rem; padding-inline: .55rem; }
+  .employee-access-actions .button { min-height: 44px; }
+}
+
+.employee-access-block { display: grid; grid-template-columns: minmax(0, 1fr); gap: .45rem; min-width: 0; }
+.employee-access-block .employee-access-invite {
+  justify-self: start;
+  min-height: 44px;
+  border-color: #bfded2;
+  background: #eaf6f1;
+  color: #185d49;
+}
+.employee-access-block .employee-access-invite:hover:not(:disabled) { background: #dcefe7; }
+.employee-access-block .employee-invite-link {
+  margin-top: 0;
+  padding: .65rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f7faf9;
+}
+@media (max-width: 700px) {
+  .employee-access-block .employee-access-invite { justify-self: stretch; }
+  .employee-access-block .employee-invite-link .button { min-height: 44px; }
+  .employee-access-block .employee-invite-link p { overflow-wrap: anywhere; }
+}

@@ -1,10 +1,15 @@
+import { ProfileCorrectionForm, WorkEmail } from './ProfileCorrections';
+import { reportDayStatus, type AttendanceReportStatus } from '../shared/employeeLeave';
+import { EmployeeDropdown } from './EmployeeDropdown';
+import { EmployeeAttendanceReport, EmployeeLeavePage, attendanceTone, statusIcons, useEmployeeLeave, type LeaveData } from './EmployeeLeavePage';
+import { formatEmployeeTime } from './employeeTime';
 import { EmployeePresenceControls } from './EmployeePresenceControls';
 import { EmployeeShiftProgress, liveWorkedMinutes } from './EmployeeShiftProgress';
 import { businessDate } from '../shared/domain';
 import { EmployeeCheckoutSummary } from './EmployeeCheckoutSummary';
 import { useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { ArrowDownLeft, ArrowRight, ArrowUpRight, Building2, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, CircleCheck, Clock3, Info, House, LayoutGrid, LogIn, LogOut, MapPin, UserRound, type LucideIcon } from 'lucide-react';
+import { ArrowDownLeft, ArrowRight, ArrowUpRight, BadgeCheck, BriefcaseBusiness, Building2, CalendarCheck, CalendarDays, ChevronLeft, ChevronRight, CircleCheck, Clock3, Info, House, IdCard, LayoutGrid, LogIn, LogOut, MapPin, UserRound, type LucideIcon } from 'lucide-react';
 import type { EmployeeAttendance, EmployeeAttendanceDay, EmployeePortalSession } from '../shared/employeePortal';
 import { api } from './client';
 import { attendanceWorkLocations, type AttendanceWorkLocation } from '../shared/modules';
@@ -18,6 +23,7 @@ const workLocationIcons: Record<AttendanceWorkLocation, LucideIcon> = {
 const pages = [
   { id: 'overview', label: 'Overview', icon: LayoutGrid },
   { id: 'attendance', label: 'Attendance', icon: CalendarDays },
+  { id: 'leave', label: 'Leave', icon: CalendarCheck },
   { id: 'profile', label: 'My profile', icon: UserRound },
 ] as const;
 type Page = typeof pages[number]['id'];
@@ -29,7 +35,17 @@ const monthLabel = (month: string) => dateLabel(month + '-01', { month: 'long', 
 const fullDate = (date: string) => dateLabel(date, { weekday: 'long', day: 'numeric', month: 'long' });
 const officeClock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const duration = (minutes?: number) => minutes === undefined ? '—' : Math.floor(minutes / 60) + 'h ' + String(minutes % 60).padStart(2, '0') + 'm';
-const dayTone = (day?: EmployeeAttendanceDay) => day?.open ? 'open' : day?.status.toLowerCase().replace(' ', '-') ?? 'empty';
+const calendarIcons = { ...statusIcons, 'Checked in': CircleCheck };
+type CalendarStatus = AttendanceReportStatus | 'Checked in';
+
+function calendarStatus(date: string, data: EmployeeAttendance, joiningDate: string, leave?: LeaveData, day?: EmployeeAttendanceDay): CalendarStatus {
+  if (day?.open) return 'Checked in';
+  return reportDayStatus({
+    date, today: data.today, joiningDate, recorded: day?.status, holidays: leave?.policy.holidays ?? [],
+    workdays: leave ? data.officeHours?.weekdays : undefined, request: leave?.requests.find(request => request.date === date),
+  });
+}
+
 function shiftMonth(month: string, step: number) {
   const date = localDate(month + '-01');
   date.setUTCMonth(date.getUTCMonth() + step);
@@ -98,6 +114,7 @@ export function EmployeeWorkspace({ user, profile, onSignOut }: {
 
   const initials = profile.name.split(/\s+/).filter(Boolean).slice(0, 2).map(word => word[0]).join('').toUpperCase();
   const title = pages.find(item => item.id === page)!.label;
+  const leave = useEmployeeLeave(user);
   const savedCurrent = data?.current;
   const shiftEndsAt = savedCurrent?.open ? savedCurrent.officeWindow?.endsAt : undefined;
   useEffect(() => {
@@ -109,6 +126,8 @@ export function EmployeeWorkspace({ user, profile, onSignOut }: {
   }, [shiftEndsAt, data?.checkInClosesAt, clockSample]);
   const activeDate = data && (selectedDate.startsWith(data.month) ? selectedDate : data.today.startsWith(data.month) ? data.today : data.month + '-01');
   const activeDay = data?.days.find(day => day.date === activeDate);
+  const activeStatus = data && activeDate ? calendarStatus(activeDate, data, profile.joiningDate, leave.data, activeDay) : undefined;
+  const ActiveStatusIcon = activeStatus && calendarIcons[activeStatus];
   const pendingMonth = Boolean(month && data?.month !== month);
   const showCalendar = Boolean(data && !pendingMonth);
   const today = data?.today;
@@ -155,10 +174,15 @@ export function EmployeeWorkspace({ user, profile, onSignOut }: {
       </header>
       <main className="employee-content" id="employee-content">
         {page === 'overview' ? <section className="employee-hero">
-          <div><p>{today ? fullDate(today) : 'Employee overview'}</p><h1>Welcome, {profile.name.split(/\s+/)[0]}</h1><span>{profile.title} <i/> {profile.department}</span></div>
-          <div className="employee-hero-id"><span>Employee ID</span><strong>{profile.code}</strong></div>
+          <div>
+            <p>{today ? fullDate(today) : 'Employee overview'}</p>
+            <h1>Welcome, {profile.name.split(/\s+/)[0]}</h1>
+            <span>{profile.title} <i/> {profile.department}</span>
+            <dl className="employee-hero-id"><dt>Employee ID</dt><dd>{profile.code}</dd></dl>
+          </div>
+          <OfficeAnalogClock now={now}/>
         </section> : <header className="employee-page-heading"><h1>{title}</h1>{today && page === 'attendance' && <p>Company time · Asia/Kolkata</p>}</header>}
-        {page !== 'profile' && <section className="employee-shift-bar" aria-label="Shift status and actions">
+        {(page === 'overview' || page === 'attendance') && <section className="employee-shift-bar" aria-label="Shift status and actions">
           <div className="employee-shift-status">
             <EmployeePresenceControls user={user} attendanceLabel={checkedOut ? 'Checked out' : clockStatus}
               workLocation={current?.workLocation}/>
@@ -175,7 +199,7 @@ export function EmployeeWorkspace({ user, profile, onSignOut }: {
         </section>}
         {actionError && !checkInDialog.current?.open && !checkOutDialog.current?.open && <p className="employee-feedback error" role="alert">{actionError}</p>}
         {notice && page !== 'profile' && <p className="employee-feedback" role="status">{notice}</p>}
-        {page === 'profile' ? <ProfileCard profile={profile} initials={initials} full/> : <>
+        {page === 'leave' ? <EmployeeLeavePage user={user} leave={leave}/> : page === 'profile' ? <><ProfileCard profile={profile} initials={initials} full/><ProfileCorrectionForm user={user}/></> : <>
           {error && <div className="employee-feedback" role="alert">{error} <button className="employee-text-action" onClick={() => refresh(value => value + 1)}>Retry</button></div>}
           <div className="employee-overview-grid">
             <section className="employee-panel employee-clock">
@@ -184,14 +208,14 @@ export function EmployeeWorkspace({ user, profile, onSignOut }: {
                 <div className="employee-clock-body">
                   {current && current.date !== data.today && <p className="employee-muted">Shift started {fullDate(current.date)}</p>}
                   <div className="employee-clock-times">
-                    <div><ArrowDownLeft size={16}/><span>Check-in</span><strong>{current?.checkIn ?? '—'}</strong></div>
-                    <div><ArrowUpRight size={16}/><span>Check-out</span><strong>{current?.checkOut ?? '—'}</strong></div>
+                    <div><ArrowDownLeft size={16}/><span>Check-in</span><strong>{formatEmployeeTime(current?.checkIn)}</strong></div>
+                    <div><ArrowUpRight size={16}/><span>Check-out</span><strong>{formatEmployeeTime(current?.checkOut)}</strong></div>
                     <div><Clock3 size={16}/><span>Time worked</span><strong>{duration(worked)}</strong></div>
                   </div>
                   <EmployeeShiftProgress schedule={data.officeHours} date={localDay} time={localTime}/>
                   {!current && !data.assigned && <p className="employee-muted">Check-in requires an active employee profile and a project assignment.</p>}
                   {!current && data.assigned && !canCheckIn && data.checkInOpensAt !== undefined && !checkedOut &&
-                    <p className="employee-muted">Check-in opens {fullDate(businessDate(new Date(data.checkInOpensAt)))} at {officeClock.format(data.checkInOpensAt)} IST.</p>}
+                    <p className="employee-muted">Check-in opens {fullDate(businessDate(new Date(data.checkInOpensAt)))} at {formatEmployeeTime(officeClock.format(data.checkInOpensAt))} IST.</p>}
                 </div>}
             </section>
             {page === 'overview' ? <ProfileCard profile={profile} initials={initials}/> :
@@ -204,8 +228,9 @@ export function EmployeeWorkspace({ user, profile, onSignOut }: {
                 </dl></> : <p className="employee-muted">{error ? 'Summary unavailable' : 'Loading summary…'}</p>}
               </section>}
           </div>
+          {page === 'attendance' && data && leave.data && !pendingMonth && <EmployeeAttendanceReport attendance={data} leave={leave.data} joiningDate={profile.joiningDate}/>}
           {data && <section className="employee-panel employee-calendar-panel" aria-busy={pendingMonth}>
-            <header><span className="employee-panel-icon"><CalendarDays size={19}/></span><div><h2>Attendance calendar</h2><p>{monthLabel(month || data.month)}</p></div>
+            <header><span className="employee-panel-icon"><CalendarDays size={19}/></span><div className="employee-calendar-heading"><h2>Attendance calendar</h2><p>{monthLabel(month || data.month)}</p></div>
               <div className="employee-month-controls">
                 <button aria-label="Previous month" disabled={pendingMonth} onClick={() => setMonth(shiftMonth(data.month, -1))}><ChevronLeft size={19}/></button>
                 <button disabled={pendingMonth} onClick={() => { setMonth(data.today.slice(0, 7)); setSelectedDate(data.today); }}>Today</button>
@@ -213,13 +238,15 @@ export function EmployeeWorkspace({ user, profile, onSignOut }: {
               </div>
             </header>
             {showCalendar && activeDate ? <div className="employee-calendar-layout">
-              <Calendar data={data} selected={activeDate} select={setSelectedDate}/>
+              <Calendar data={data} joiningDate={profile.joiningDate} leave={leave.data} selected={activeDate} select={setSelectedDate}/>
               <div className="employee-day-detail" aria-live="polite">
                 <h3>{fullDate(activeDate)}</h3>
-                {activeDay ? <><p className={'employee-day-status ' + dayTone(activeDay)}>{activeDay.open ? 'Checked in' : activeDay.status} · {activeDay.review}</p>
-                  <dl><div><dt>Check-in</dt><dd>{activeDay.checkIn ?? '—'}</dd></div><div><dt>Check-out</dt><dd>{activeDay.checkOut ?? '—'}{activeDay.checkOutDate && activeDay.checkOutDate !== activeDay.date ? ' · ' + fullDate(activeDay.checkOutDate) : ''}</dd></div>
+                {activeStatus && ActiveStatusIcon && <p className={'employee-day-status ' + attendanceTone(activeStatus)}>
+                  <ActiveStatusIcon size={16} aria-hidden="true"/> {activeStatus}{activeDay && ' · ' + activeDay.review}
+                </p>}
+                {activeDay ? <dl><div><dt>Check-in</dt><dd>{formatEmployeeTime(activeDay.checkIn)}</dd></div><div><dt>Check-out</dt><dd>{formatEmployeeTime(activeDay.checkOut)}{activeDay.checkOutDate && activeDay.checkOutDate !== activeDay.date ? ' · ' + fullDate(activeDay.checkOutDate) : ''}</dd></div>
                     <div><dt>Time worked</dt><dd>{duration(activeDay.minutes)}</dd></div>
-                    {activeDay.workLocation && <div><dt>Work location</dt><dd>{activeDay.workLocation}</dd></div>}</dl></> : <p className="employee-muted">No attendance recorded for this day.</p>}
+                    {activeDay.workLocation && <div><dt>Work location</dt><dd>{activeDay.workLocation}</dd></div>}</dl> : <p className="employee-muted">No punches recorded for this day.</p>}
               </div>
             </div> : <p className="employee-muted">{error ? 'Calendar unavailable' : 'Loading calendar…'}</p>}
           </section>}
@@ -264,11 +291,27 @@ export function EmployeeWorkspace({ user, profile, onSignOut }: {
   </div>;
 }
 
+function OfficeAnalogClock({ now }: { now: Date }) {
+  const time = officeClock.format(now);
+  const hour = Number(time.slice(0, 2));
+  const minute = Number(time.slice(3));
+  return <figure className="employee-analog-clock">
+    <div className="employee-clock-face" aria-hidden="true">
+      <div className="employee-clock-markings"/>
+      <div className="employee-clock-numerals"><span>12</span><span>3</span><span>6</span><span>9</span></div>
+      <b className="employee-clock-hand clock-hours" style={{ transform: `rotate(${hour * 30 + minute / 2}deg)` }}/>
+      <b className="employee-clock-hand clock-minutes" style={{ transform: `rotate(${minute * 6}deg)` }}/>
+      <b className="employee-clock-hand clock-seconds" style={{ transform: `rotate(${now.getUTCSeconds() * 6}deg)` }}/>
+    </div>
+    <figcaption><time dateTime={now.toISOString()}>{formatEmployeeTime(time)}</time> <span>IST</span></figcaption>
+  </figure>;
+}
+
 function CheckedOutInfo({ lock, recordedTime }: {
   lock: EmployeeAttendance['checkInLock']; recordedTime?: string;
 }) {
   const dateTime = new Intl.DateTimeFormat('en-IN', {
-    weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata',
+    weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata',
   });
   return <details className="employee-checkout-info" onKeyDown={event => {
     if (event.key === 'Escape' && event.currentTarget.open) {
@@ -278,7 +321,7 @@ function CheckedOutInfo({ lock, recordedTime }: {
   }}>
     <summary><CircleCheck size={16} aria-hidden="true"/> Checked out <Info size={14} aria-hidden="true"/></summary>
     <div className="employee-checkout-popover">
-      <p>Checked out at <strong>{lock ? dateTime.format(lock.checkedOutAt) : recordedTime} IST</strong></p>
+      <p>Checked out at <strong>{lock ? dateTime.format(lock.checkedOutAt) : formatEmployeeTime(recordedTime)} IST</strong></p>
       {lock && <p>Next check-in opens <strong>{dateTime.format(lock.opensAt)} IST</strong>.</p>}
     </div>
   </details>;
@@ -287,105 +330,86 @@ function CheckedOutInfo({ lock, recordedTime }: {
 function WorkLocationDropdown({ value, onChange, disabled }: {
   value: AttendanceWorkLocation | ''; onChange: (location: AttendanceWorkLocation) => void; disabled: boolean;
 }) {
-  const [open, setOpen] = useState(false);
-  const [active, setActive] = useState(0);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const list = useRef<HTMLDivElement>(null);
-  const SelectedIcon = value ? workLocationIcons[value] : MapPin;
-
-  useEffect(() => {
-    if (open) list.current?.focus();
-  }, [open]);
-
-  function choose(index: number) {
-    onChange(attendanceWorkLocations[index]);
-    setOpen(false);
-    trigger.current?.focus();
-  }
-
-  function expand(fallback: number) {
-    setActive(value ? attendanceWorkLocations.indexOf(value) : fallback);
-    setOpen(true);
-  }
-
-  return <div className="employee-location-picker" onBlur={event => {
-    if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
-  }}>
-    <span id="employee-location-label" className="employee-location-label">Where are you working?</span>
-    <button ref={trigger} type="button" className="employee-location-trigger" disabled={disabled}
-      aria-labelledby="employee-location-label employee-location-value" aria-haspopup="listbox"
-      aria-expanded={open} aria-controls={open ? 'employee-location-list' : undefined}
-      onClick={() => open ? setOpen(false) : expand(0)}
-      onKeyDown={event => {
-        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-          event.preventDefault();
-          expand(event.key === 'ArrowDown' ? 0 : attendanceWorkLocations.length - 1);
-        }
-      }}>
-      <span className="employee-location-icon"><SelectedIcon size={18} aria-hidden="true"/></span>
-      <span id="employee-location-value">{value || 'Select work location'}</span>
-      <ChevronDown className="employee-location-chevron" size={17} aria-hidden="true"/>
-    </button>
-    {open && <div ref={list} id="employee-location-list" role="listbox" tabIndex={-1}
-      aria-labelledby="employee-location-label" aria-activedescendant={'employee-location-option-' + active}
-      className="employee-location-menu" onKeyDown={event => {
-        switch (event.key) {
-          case 'ArrowDown': setActive(index => Math.min(index + 1, attendanceWorkLocations.length - 1)); break;
-          case 'ArrowUp': setActive(index => Math.max(index - 1, 0)); break;
-          case 'Home': setActive(0); break;
-          case 'End': setActive(attendanceWorkLocations.length - 1); break;
-          case 'Enter':
-          case ' ': choose(active); break;
-          case 'Escape': setOpen(false); trigger.current?.focus(); event.stopPropagation(); break;
-          default: return;
-        }
-        event.preventDefault();
-      }}>
-      {attendanceWorkLocations.map((location, index) => {
-        const Icon = workLocationIcons[location];
-        return <div key={location} id={'employee-location-option-' + index} role="option"
-          aria-selected={location === value} data-active={active === index}
-          className="employee-location-option" onPointerMove={() => setActive(index)}
-          onPointerDown={event => event.preventDefault()} onClick={() => choose(index)}>
-          <span className="employee-location-icon"><Icon size={18} aria-hidden="true"/></span>
-          <span>{location}</span>
-          {location === value && <Check size={16} aria-hidden="true"/>}
-        </div>;
-      })}
-    </div>}
-  </div>;
+  return <EmployeeDropdown label="Where are you working?" value={value} placeholder="Select work location"
+    options={attendanceWorkLocations.map(location => ({ value: location, label: location, icon: workLocationIcons[location] }))}
+    placeholderIcon={MapPin} onChange={onChange} disabled={disabled}/>;
 }
 
 function ProfileCard({ profile, initials, full = false }: { profile: EmployeePortalSession; initials: string; full?: boolean }) {
-  return <section className="employee-panel employee-profile-panel">
-    <header><span className="employee-avatar">{initials}</span><div><h2>{profile.name}</h2><p>{profile.title}</p></div></header>
-    <dl>
-      <div><dt>Department</dt><dd>{profile.department}</dd></div>
-      <div><dt>Reporting manager</dt><dd>{profile.manager}</dd></div>
-      <div><dt>Assigned project</dt><dd>{profile.project}</dd></div>
-      {full && <><div><dt>Employee ID</dt><dd>{profile.code}</dd></div><div><dt>Employment status</dt><dd>{profile.status}</dd></div>
-        <div><dt>Location</dt><dd>{profile.location}</dd></div><div><dt>Joining date</dt><dd>{dateLabel(profile.joiningDate, { dateStyle: 'medium' })}</dd></div></>}
-    </dl>
-    {!full && <a href="#profile" className="employee-text-action">View profile <ArrowUpRight size={15}/></a>}
+  const workDetails = [
+    { label: 'Department', value: profile.department, icon: Building2, tone: 'blue' },
+    { label: 'Reporting manager', value: profile.manager, icon: UserRound, tone: 'violet' },
+    { label: 'Assigned project', value: profile.project, icon: BriefcaseBusiness, tone: 'teal' },
+  ];
+  if (full) {
+    const details = [
+      ...workDetails,
+      { label: 'Location', value: profile.location, icon: MapPin, tone: 'blue' },
+      { label: 'Joining date', value: dateLabel(profile.joiningDate, { dateStyle: 'medium' }), icon: CalendarDays, tone: 'gold' },
+    ];
+    return <section className="employee-panel employee-profile-full" aria-labelledby="employee-profile-name">
+      <header className="employee-profile-identity">
+        <span className="employee-avatar" aria-hidden="true">{initials}</span>
+        <div className="employee-profile-name"><h2 id="employee-profile-name">{profile.name}</h2><p>{profile.title}</p></div>
+        <dl className="employee-profile-meta">
+          <div><dt><IdCard size={15} aria-hidden="true"/> Employee ID</dt><dd>{profile.code}</dd></div>
+          <div><dt><BadgeCheck size={15} aria-hidden="true"/> Employment status</dt><dd>{profile.status}</dd></div>
+        </dl>
+      </header>
+      <h3>Work details</h3>
+      <dl className="employee-profile-details">
+        {details.map(({ label, value, icon: Icon, tone }) => <div key={label} data-tone={tone}>
+          <dt><span className="employee-profile-detail-icon"><Icon size={17} aria-hidden="true"/></span>{label}</dt><dd>{value || '—'}</dd>
+        </div>)}
+      </dl>
+      <WorkEmail email={profile.email}/>
+    </section>;
+  }
+  return <section className="employee-panel employee-profile-panel" aria-labelledby="employee-overview-profile-name">
+    <header>
+      <span className="employee-avatar" aria-hidden="true">{initials}</span>
+      <div><h2 id="employee-overview-profile-name">{profile.name}</h2><p>{profile.title}</p></div>
+    </header>
+    <dl>{workDetails.map(({ label, value, icon: Icon, tone }) => <div key={label} data-tone={tone}>
+      <dt><span className="employee-profile-detail-icon"><Icon size={16} aria-hidden="true"/></span>{label}</dt>
+      <dd>{value || '—'}</dd>
+    </div>)}</dl>
+    <a href="#profile" className="employee-text-action">View profile <ArrowUpRight size={15} aria-hidden="true"/></a>
   </section>;
 }
 
-function Calendar({ data, selected, select }: { data: EmployeeAttendance; selected: string; select: (date: string) => void }) {
+function Calendar({ data, joiningDate, leave, selected, select }: {
+  data: EmployeeAttendance; joiningDate: string; leave?: LeaveData; selected: string; select: (date: string) => void;
+}) {
   const first = localDate(data.month + '-01');
   const offset = (first.getUTCDay() + 6) % 7;
   const lastDay = new Date(localDate(shiftMonth(data.month, 1) + '-01').getTime() - 86_400_000).getUTCDate();
   const byDate = new Map(data.days.map(day => [day.date, day]));
-  return <div className="employee-calendar">
+  const days = Array.from({ length: lastDay }, (_, index) => {
+    const date = data.month + '-' + String(index + 1).padStart(2, '0');
+    return { date, number: index + 1, status: calendarStatus(date, data, joiningDate, leave, byDate.get(date)) };
+  });
+  const legend = [...new Set(days.map(day => day.status))].filter(status => status !== 'Unscheduled');
+  return <div><div className="employee-calendar">
     {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(day => <span className="employee-weekday" key={day}>{day}</span>)}
     {Array.from({ length: offset }, (_, index) => <span key={'empty-' + index} aria-hidden="true"/>)}
-    {Array.from({ length: lastDay }, (_, index) => {
-      const date = data.month + '-' + String(index + 1).padStart(2, '0');
-      const day = byDate.get(date);
-      return <button key={date} type="button" className={'employee-calendar-day ' + dayTone(day)}
+    {days.map(({ date, number, status }) => {
+      const Icon = calendarIcons[status];
+      return <button key={date} type="button" className={'employee-calendar-day ' + attendanceTone(status)}
         aria-pressed={date === selected} aria-current={date === data.today ? 'date' : undefined}
-        aria-label={fullDate(date) + (day ? ', ' + (day.open ? 'checked in' : day.status) : '')} onClick={() => select(date)}>
-        <span>{index + 1}</span>{day && <i aria-hidden="true"/>}
+        aria-label={fullDate(date) + ', ' + status} onClick={() => select(date)}>
+        <span className="employee-calendar-number">{number}</span>
+        {status !== 'Unscheduled' && <span className="employee-calendar-cell-status" aria-hidden="true">
+          <Icon size={14}/><span>{status}</span>
+        </span>}
       </button>;
     })}
+  </div>
+  {legend.length > 0 && <ul className="employee-calendar-legend" aria-label="Attendance status legend">
+    {legend.map(status => {
+      const Icon = calendarIcons[status];
+      return <li key={status} className={attendanceTone(status)}><Icon size={14} aria-hidden="true"/> {status}</li>;
+    })}
+  </ul>}
   </div>;
 }

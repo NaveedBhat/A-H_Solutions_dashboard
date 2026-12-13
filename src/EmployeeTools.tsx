@@ -1,6 +1,6 @@
 import { useState, type ChangeEvent } from 'react';
 import type { User } from 'firebase/auth';
-import { Upload } from 'lucide-react';
+import { ChevronDown, Download, FileSpreadsheet, Upload } from 'lucide-react';
 import { employeeSchema, type Employee } from '../shared/domain';
 import { api } from './client';
 import { downloadCsv, parseCsv } from './csv';
@@ -73,11 +73,13 @@ export function EmployeeTools({ user, onChanged }: { user: User; onChanged: () =
   }
   const ready = rows?.filter(row => row.fields).length ?? 0;
 
-  return <div className="employee-tools">
+  return <details className="panel employee-tools employee-record-disclosure">
+    <summary><FileSpreadsheet size={17} aria-hidden="true"/><span>CSV tools</span><ChevronDown size={16} aria-hidden="true"/></summary>
+    <div className="employee-record-disclosure-body">
     <div className="record-actions">
       <ReportButton user={user} report="employees" label="Export CSV"/>
       <label className="button file-button"><Upload size={17}/> Import CSV<input type="file" accept=".csv,text/csv" onChange={event => void choose(event)} disabled={busy}/></label>
-      <button className="text-link" onClick={template}>Download import template</button>
+      <button className="button" onClick={template}><Download size={16} aria-hidden="true"/> Download import template</button>
     </div>
     {error && <p className="error" role="alert">{error}</p>}
     {message && <p className="success" role="status">{message}</p>}
@@ -88,5 +90,6 @@ export function EmployeeTools({ user, onChanged }: { user: User; onChanged: () =
       <div className="actions"><button className="button primary" disabled={busy || !ready} onClick={() => void importAll()}>{busy ? 'Adding…' : `Add ${ready} employee${ready === 1 ? '' : 's'}`}</button>
         <button className="button" disabled={busy} onClick={() => setRows(null)}>Cancel</button></div>
     </div>}
-  </div>;
+    </div>
+  </details>;
 }

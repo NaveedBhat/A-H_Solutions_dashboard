@@ -8,6 +8,7 @@ export type EmployeePortalAccount = {
 };
 
 export type EmployeePortalSession = {
+  email?: string;
   code: string;
   name: string;
   title: string;
@@ -17,6 +18,18 @@ export type EmployeePortalSession = {
   location: string;
   joiningDate: string;
   status: string;
+};
+
+export type ProfileCorrection = {
+  id: string;
+  employeeId: string;
+  employeeName: string;
+  employeeCode: string;
+  description: string;
+  state: 'pending' | 'reviewed';
+  createdAt: string;
+  updatedAt: string;
+  reviewedBy?: string;
 };
 
 export type EmployeeAttendanceDay = {

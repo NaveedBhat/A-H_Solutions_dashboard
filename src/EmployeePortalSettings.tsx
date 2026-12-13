@@ -1,3 +1,4 @@
+import { EmployeeDropdown } from './EmployeeDropdown';
 import { useEffect, useState, type FormEvent } from 'react';
 import type { User } from 'firebase/auth';
 import { ArrowUpRight } from 'lucide-react';
@@ -43,14 +44,12 @@ export function EmployeePortalSettings({ user }: { user: User }) {
       <header><h2 id="break-defaults-heading">Break defaults</h2><p>Set the meal timer and the initial short-break duration. These timers update employee work status.</p></header>
       {policy && <form onSubmit={save}>
         <div className="office-hours-times">
-          <label>Meal break<select value={policy.mealMinutes} disabled={busy}
-            onChange={event => setPolicy({ ...policy, mealMinutes: Number(event.target.value) as EmployeeBreakPolicy['mealMinutes'] })}>
-            {employeeMealDurations.map(minutes => <option value={minutes} key={minutes}>{minutes} min</option>)}
-          </select></label>
-          <label>Default short break<select value={policy.shortMinutes} disabled={busy}
-            onChange={event => setPolicy({ ...policy, shortMinutes: Number(event.target.value) as EmployeeBreakPolicy['shortMinutes'] })}>
-            {employeePresenceDurations.map(minutes => <option value={minutes} key={minutes}>{minutes} min</option>)}
-          </select></label>
+          <EmployeeDropdown label="Meal break" value={policy.mealMinutes} disabled={busy}
+            options={employeeMealDurations.map(minutes => ({ value: minutes, label: minutes + ' min' }))}
+            onChange={mealMinutes => setPolicy({ ...policy, mealMinutes })}/>
+          <EmployeeDropdown label="Default short break" value={policy.shortMinutes} disabled={busy}
+            options={employeePresenceDurations.map(minutes => ({ value: minutes, label: minutes + ' min' }))}
+            onChange={shortMinutes => setPolicy({ ...policy, shortMinutes })}/>
         </div>
         <button className="button primary" disabled={busy}>{busy ? 'Saving…' : 'Save break defaults'}</button>
       </form>}

@@ -30,11 +30,11 @@ const marks = (count: number) => Array.from({ length: count }, () => '?').join('
 export function indexed(collection: string, data: object) {
   const record = data as Partial<Offer & ModuleRecord> & { employeeId?: string; previousProjectId?: string | null; input?: { date?: string; period?: string; employeeId?: string } };
   return {
-    sortAt: String(record.issuedAt ?? record.updatedAt ?? record.createdAt ?? (record as { assignedAt?: string }).assignedAt ?? (record as { changedAt?: string }).changedAt ?? new Date().toISOString()),
+    sortAt: String((collection === 'portalProfileCorrections' ? record.createdAt : undefined) ?? record.issuedAt ?? record.updatedAt ?? record.createdAt ?? (record as { assignedAt?: string }).assignedAt ?? (record as { changedAt?: string }).changedAt ?? new Date().toISOString()),
     workflowState: record.state ?? null,
     projectScope: record.projectId ?? null,
     archiveOwner: record.state === 'issued' && record.employee?.id ? record.employee.id : null,
-    employeeOwner: collection === 'portalEmployment' || collection === 'portalAssignments' ? record.employeeId ?? null : null,
+    employeeOwner: ['portalEmployment', 'portalAssignments', 'portalEmployeeLeave', 'portalProfileCorrections'].includes(collection) ? record.employeeId ?? null : null,
     attendanceOwner: collection === 'portal_attendance' ? record.input?.employeeId ?? null : null,
     period: collection === 'portal_payslips' ? record.input?.period ?? null : null,
     previousProject: collection === 'portalAssignments' ? record.previousProjectId ?? null : null,
@@ -308,7 +308,7 @@ export function database(env: Env) {
 
   const employeeCollections = ['portalOffers', 'portal_agreements', 'portal_payslips', 'portal_experience', 'portal_performance', 'portal_attendance', 'portal_reports'];
   const employeeMatch = `(collection IN (${marks(employeeCollections.length)}) AND (json_extract(snapshot, '$.employee.id') = ? OR json_extract(snapshot, '$.input.employeeId') = ?))
-    OR (collection IN ('portalEmployment', 'portalAssignments') AND employee_owner = ?)`;
+    OR (collection IN ('portalEmployment', 'portalAssignments', 'portalEmployeeLeave', 'portalProfileCorrections') AND employee_owner = ?)`;
   /** The statement that removes every record belonging to an employee, and the same records as a list (so their PDFs can be removed too). */
   const employeeScope = (employeeId: string) => ({ sql: employeeMatch, values: [...employeeCollections, employeeId, employeeId, employeeId] });
   async function employeeLinks(employeeId: string) {

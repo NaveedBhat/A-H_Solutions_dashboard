@@ -1,10 +1,12 @@
+import { AdminProfileCorrections } from './ProfileCorrections';
+import { AdminLeavePage } from './AdminLeavePage';
 import { EmployeePortalSettings } from './EmployeePortalSettings';
 import { EmployeeAccess } from './EmployeeAccess';
 import type { ModuleOptions } from './ModuleForm';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { FirebaseError } from 'firebase/app';
 import { onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, type User } from 'firebase/auth';
-import { ArrowUpRight, BriefcaseBusiness, CalendarCheck, ChartNoAxesCombined, ClipboardList, Eye, EyeOff, FileBadge2, FilePenLine, History, FileSignature, FileText, KeyRound, LayoutDashboard, Landmark, LogOut, Menu, Pencil, Plus, Receipt, UserPlus, Search, Settings, ShieldCheck, Trash2, Users, X } from 'lucide-react';
+import { ArrowUpRight, BriefcaseBusiness, CalendarCheck, ChartNoAxesCombined, ChevronDown, ClipboardList, Eye, EyeOff, FileBadge2, FilePenLine, History, FileSignature, FileText, KeyRound, LayoutDashboard, Landmark, LogOut, Menu, Pencil, Plus, Receipt, UserPlus, Search, Settings, ShieldCheck, Trash2, Users, X } from 'lucide-react';
 import { type Employee, type Offer, type OfferAction, type Staff, businessDate, compensationSummary, documentStatus, formatMoney, nextOfferState } from '../shared/domain';
 import { api, auth, request, usesLocalAuth, type PageResult } from './client';
 import { finishIssue, pdfBlob } from './pdfClient';
@@ -38,7 +40,7 @@ const groups = [
   { name: 'Workspace', links: [['overview', 'Overview', LayoutDashboard], ['employees', 'Employees', Users], ['projects', 'Projects', BriefcaseBusiness]] },
   { name: 'Documents & Pay', links: [['offers', 'Offer letters', FileText], ['agreements', 'Agreements', FileSignature], ['payslips', 'Payslips', Receipt], ['experience', 'Experience letters', FileBadge2], ['letterhead', 'Official Letterhead', FileText]] },
   { name: 'Operations', links: [['government', 'Government projects', Landmark], ['credentials', 'TL / ASM Credentials', KeyRound], ['attendance', 'Daily attendance', CalendarCheck], ['performance', 'Performance tracking', ChartNoAxesCombined], ['reports', 'Jio Fiber & GPay Reports', ClipboardList]] },
-  { name: 'Administration', links: [['settings', 'Settings', Settings], ['staff-access', 'Staff access', ShieldCheck], ['templates', 'Document wording', FilePenLine], ['audit', 'Activity log', History]] },
+  { name: 'Administration', links: [['leave-requests', 'Leave requests', CalendarCheck], ['profile-corrections', 'Profile corrections', FilePenLine], ['settings', 'Settings', Settings], ['staff-access', 'Staff access', ShieldCheck], ['templates', 'Document wording', FilePenLine], ['audit', 'Activity log', History]] },
 ] as const;
 const allLinks = groups.flatMap(group => [...group.links]);
 const ready = new Set(['overview', 'employees', 'offers']);
@@ -390,7 +392,7 @@ function Workspace({ user, staff }: { user: User; staff: PortalSession }) {
       <div className="side-top"><Brand/><button className="icon-button drawer-close" aria-label="Close navigation" onClick={() => setDrawer(false)}><X size={19}/></button></div>
       <nav aria-label="Main sections">{groups.filter(group => group.name !== 'Administration' || staff.role === 'admin').map(group => <div className="nav-group" key={group.name}>
         <p>{group.name}</p>
-        {group.links.filter(([key]) => key === 'settings' ? staff.role === 'admin' && staff.employeePortalEnabled : key === 'letterhead' ? ['admin', 'hr'].includes(staff.role) : !isFieldLeader(staff) || key === 'overview' || (isModule(key) && canReadModule(key, staff.role, staff.uid))).map(([key, name, Icon]) => <a href={`#${key}`} key={key} aria-current={key === section ? 'page' : undefined} onClick={() => setDrawer(false)}><Icon size={17}/><span>{name}</span>{held.includes(key) && <span className="soon-tag" title="Coming soon">Soon</span>}</a>)}
+        {group.links.filter(([key]) => key === 'settings' || key === 'leave-requests' || key === 'profile-corrections' ? staff.role === 'admin' && staff.employeePortalEnabled : key === 'letterhead' ? ['admin', 'hr'].includes(staff.role) : !isFieldLeader(staff) || key === 'overview' || (isModule(key) && canReadModule(key, staff.role, staff.uid))).map(([key, name, Icon]) => <a href={`#${key}`} key={key} aria-current={key === section ? 'page' : undefined} onClick={() => setDrawer(false)}><Icon size={17}/><span>{name}</span>{held.includes(key) && <span className="soon-tag" title="Coming soon">Soon</span>}</a>)}
       </div>)}</nav>
       <section className="sidebar-account" aria-label="Signed-in account">
         <div><strong>{staff.displayName}</strong><small>{roleNames[staff.role]}</small></div>
@@ -425,10 +427,11 @@ function Workspace({ user, staff }: { user: User; staff: PortalSession }) {
           <div className="module-intro employee-intro"><div><h1>Employees &amp; Onboarding</h1>
             <p>Add personnel records, configure On-Roll or Target-Based pay, and prepare offer letters.</p></div>
             <div className="header-actions">
-              <ReportButton user={user} report="employees"/>
+              {staff.role === 'admin' && !isSoon('credentials') && <a className="button" href="#credentials"><KeyRound size={16} aria-hidden="true"/> Field credentials</a>}
               <button className="button primary" onClick={() => { setCreateEmployee(true); setProfile(null); }}><UserPlus size={17}/> Add Employee</button>
             </div>
           </div>
+          <EmployeeTools user={user} onChanged={reload}/>
           {createEmployee && <EmployeeForm canDraftOffer={!isSoon('offers')}
             projects={canAssignOnboardingProject ? onboardingProjects : undefined}
             selectedProjectId={onboardingProjectId} onProjectChange={setOnboardingProjectId}
@@ -478,7 +481,7 @@ function Workspace({ user, staff }: { user: User; staff: PortalSession }) {
             })}</tbody></table></div>}
             {!filteredEmployees.length && !employeesPending && !employeeSearch?.failed && (query.trim() || employeeParams.size
               ? <Empty icon={Search} title="No employees match" hint="Try a different search or clear the filters."><button className="button" onClick={() => { setQuery(''); setEmployeeModel(''); setEmployeeStatus(''); setAdditionalEmployees(null); }}>Clear filters</button></Empty>
-              : <Empty icon={Search} title="No employees yet" hint="Add the first employee, or import a CSV file below."/>)}
+              : <Empty icon={Search} title="No employees yet" hint="Add the first employee, or import a CSV file from CSV tools."/>)}
             {nextEmployeeMatch && <button className="button more" disabled={busy} onClick={() => void loadMoreEmployeeMatches(nextEmployeeMatch)}>Load more matches</button>}
             {employeeSearch?.failed && <p className="error" role="alert">{employeeSearch.failed}</p>}
             {!employeeSearch && employees.next && <button className="button more" disabled={busy} onClick={() => void loadMore('employees')}>Load more</button>}
@@ -489,13 +492,6 @@ function Workspace({ user, staff }: { user: User; staff: PortalSession }) {
             onDelete={staff.role === 'admin' ? () => del.ask({ type: 'employees', id: profile.id, name: profile.name }) : undefined}
             onPrepareOffer={profile.status === 'Active' && !isSoon('offers') ? () => prepareOffer(profile) : undefined}
             onOpen={setSelected} onOpenArchive={setArchived}/>}
-          <EmployeeTools user={user} onChanged={reload}/>
-          {staff.role === 'admin' && !isSoon('credentials') && <section className="panel">
-            <header className="panel-title">
-              <div><h2>Team Leader &amp; Area Sales Manager access</h2><p>Provision field accounts and manage their project access.</p></div>
-              <a className="button" href="#credentials">Manage field credentials</a>
-            </header>
-          </section>}
         </>}
         {section === 'offers' && canRead && !isSoon('offers') && <>
           <header className="offer-center-header">
@@ -575,6 +571,8 @@ function Workspace({ user, staff }: { user: User; staff: PortalSession }) {
           : <p role="alert" className="error">Only administrators can manage staff access.</p>)}
         {section === 'reports' && !isSoon(section) && canReadModule('reports', staff.role, staff.uid) &&
           <FieldReports key={sectionQuery} user={user} staff={staff} queue={new URLSearchParams(sectionQuery).get('states') ?? ''}/>}
+        {section === 'profile-corrections' && (staff.role === 'admin' && staff.employeePortalEnabled ? <AdminProfileCorrections user={user}/> : <p role="alert">Only administrators can review profile corrections.</p>)}
+        {section === 'leave-requests' && (staff.role === 'admin' && staff.employeePortalEnabled ? <AdminLeavePage user={user}/> : <p role="alert">Only administrators can manage leave.</p>)}
         {section === 'settings' && (staff.role === 'admin' && staff.employeePortalEnabled ? <EmployeePortalSettings user={user}/> : <p role="alert">Settings are available to administrators when the employee portal is enabled.</p>)}
         {isModule(section) && section !== 'reports' && !isSoon(section) && <ModuleRegister key={section + sectionQuery} module={section === 'government' && sectionQuery !== 'records=1' && canReadModule('agreements', staff.role) ? 'agreements' : section} governmentOnly={section === 'government' && sectionQuery !== 'records=1' && canReadModule('agreements', staff.role)} user={user} staff={staff} openNewProject={section === 'projects' && new URLSearchParams(sectionQuery).get('new') === '1'} queue={new URLSearchParams(sectionQuery).get('states') ?? ''} agreementHistory={new URLSearchParams(sectionQuery).get('view') === 'voided'}/>}
         {archived && <ModuleDocument user={user} staff={staff} record={archived} onClose={() => setArchived(null)}/>}
@@ -640,13 +638,16 @@ function EmployeeProfileCard({ user, employee, managePortal, onOpen, onOpenArchi
     <div className="employee-profile-body"><dl className="employee-profile-details">{details.map(([label, value]) =>
       <div key={label}><dt>{label}</dt><dd>{value || '—'}</dd></div>
     )}</dl>
+    <div className="employee-profile-sidebar">
     <section className="employee-profile-pay" aria-label="Salary / Compensation Layout">
       <h3>{targetBased ? 'Target-Based Pay' : 'On-Roll Pay'}</h3>
       <div className="employee-profile-breakdown"><dl>{amounts.map(([label, value]) =>
         <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
       )}</dl>
       {targetBased && <p>During the first month, 80% of target earns full base salary and 100% also earns the incentive. Below 80%, pay is prorated.</p>}</div>
-    </section></div>
+    </section>
+    {managePortal && <EmployeeAccess user={user} employee={employee}/>}
+    </div></div>
     <div className="employee-profile-actions">
       <button className="button" onClick={onEdit}><Pencil size={16}/> Edit Details</button>
       {onDelete && <button className="button delete-action" onClick={onDelete}><Trash2 size={16}/> Delete</button>}
@@ -654,15 +655,15 @@ function EmployeeProfileCard({ user, employee, managePortal, onOpen, onOpenArchi
         <FileText size={16}/>{issuedOffer ? 'Open Offer Letter' : 'Prepare Offer Letter'}
       </button>}
     </div>
-    {managePortal && <EmployeeAccess user={user} employee={employee}/>}
-    <details className="employee-profile-history"><summary>History &amp; Issued Documents</summary>
-      <EmployeeHistory user={user} employee={employee}/>
+    <details className="employee-profile-history employee-record-disclosure">
+      <summary><History size={17} aria-hidden="true"/><span>History &amp; issued documents</span><ChevronDown size={16} aria-hidden="true"/></summary>
+      <div className="employee-record-disclosure-body"><EmployeeHistory user={user} employee={employee}/>
       {error ? <p className="error" role="alert">{error}</p>
         : !archive ? <p role="status">Loading issued documents…</p>
         : documents.length ? <ul className="queue">{documents.map(item => <li key={item.id} data-issued-id={item.id}>
           <div><strong>{item.title}</strong><span>{item.status} · Version {item.version} · {displayDate(item.issuedAt)}</span></div>
           <button className="table-link" onClick={item.open}>View PDF <ArrowUpRight size={14}/></button>
-        </li>)}</ul> : <p>No documents have been issued for this employee.</p>}
+        </li>)}</ul> : <p>No documents have been issued for this employee.</p>}</div>
     </details>
   </section>;
 }

@@ -1,5 +1,6 @@
 import './employeePortal.css';
 import { useEffect, useState } from 'react';
+import { ChevronDown, Link2, ShieldCheck } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import type { Employee } from '../shared/domain';
 import type { EmployeePortalAccount } from '../shared/employeePortal';
@@ -45,23 +46,32 @@ export function EmployeeAccess({ user, employee }: { user: User; employee: Emplo
   const emailChanged = account?.email && account.email !== employee.email?.trim().toLowerCase();
   const canInvite = employee.status !== 'Inactive' && employee.email && !emailChanged &&
     (account?.state === 'not-invited' || account?.state === 'invited');
-  return <details className="employee-profile-history">
-    <summary>Employee portal access</summary>
-    <p>{account ? labels[account.state] : error ? 'Access status unavailable' : 'Checking access…'} · {account?.email || employee.email || 'No work email on file'}</p>
-    {emailChanged && <p role="status">The profile email differs from the account email. Portal access is blocked while they differ.</p>}
+  return <div className="employee-access-block">
+    <details className="employee-record-disclosure employee-record-access">
+      <summary><ShieldCheck size={17} aria-hidden="true"/><span>Employee portal access</span>
+        <span className="employee-access-state" data-state={account?.state}>{account ? labels[account.state] : error ? 'Unavailable' : 'Checking…'}</span>
+        <ChevronDown size={16} aria-hidden="true"/>
+      </summary>
+      <div className="employee-record-disclosure-body">
+        <dl className="employee-access-email"><dt>Account email</dt><dd>{account?.email || employee.email || 'No work email on file'}</dd></dl>
+        {emailChanged && <p role="status">The profile email differs from the account email. Portal access is blocked while they differ.</p>}
+        {(account?.state === 'active' || account?.state === 'invited') &&
+          <div className="employee-access-actions">
+            <button className="button delete-action" disabled={busy} onClick={() => void update('disable')}>Disable access</button>
+          </div>}
+      </div>
+    </details>
+    {canInvite && <button type="button" className="button employee-access-invite" disabled={busy} onClick={() => void update('invite')}>
+      <Link2 size={16} aria-hidden="true"/> {busy ? 'Working…' : 'Create invitation link'}
+    </button>}
     {error && <p className="error" role="alert">{error}</p>}
-    <div className="employee-access-actions">
-      {canInvite && <button className="button" disabled={busy} onClick={() => void update('invite')}>Create invitation link</button>}
-      {(account?.state === 'active' || account?.state === 'invited') &&
-        <button className="button" disabled={busy} onClick={() => void update('disable')}>Disable access</button>}
-    </div>
     {link && <div className="employee-invite-link">
-      <p>Share this password setup link privately with {account?.email}.</p>
+      <p role="status">Invitation link created. Share it privately with {account?.email}.</p>
       <label>Invitation link<input readOnly value={link} onFocus={event => event.currentTarget.select()}/></label>
-      <button className="button" onClick={() => void navigator.clipboard.writeText(link)
+      <button type="button" className="button" onClick={() => void navigator.clipboard.writeText(link)
         .then(() => setNotice('Invitation link copied.'))
         .catch(() => setNotice('Select the link and copy it manually.'))}>Copy link</button>
       {notice && <p role="status">{notice}</p>}
     </div>}
-  </details>;
+  </div>;
 }

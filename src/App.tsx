@@ -1,3 +1,4 @@
+import { PortalSelect } from './PortalSelect';
 import { AdminProfileCorrections } from './ProfileCorrections';
 import { AdminLeavePage } from './AdminLeavePage';
 import { EmployeePortalSettings } from './EmployeePortalSettings';
@@ -413,7 +414,7 @@ function Workspace({ user, staff }: { user: User; staff: PortalSession }) {
         <div className="identity"><div className="initial" aria-hidden="true">{staff.displayName.charAt(0)}</div><div><strong>{staff.displayName}</strong><small>{roleNames[staff.role]}</small></div><button type="button" className="icon-button topbar-sign-out" aria-label="Sign out" onClick={() => void signOut(auth!)}><LogOut size={18} aria-hidden="true"/></button></div>
       </header>
       <main id="main-content" className="content">
-        {section !== 'overview' && section !== 'projects' && section !== 'employees' && section !== 'offers' && section !== 'agreements' && section !== 'experience' && section !== 'letterhead' && section !== 'payslips' && section !== 'performance' && (section !== 'government' || sectionQuery === 'records=1') && <div className={section === 'attendance' ? 'page-head attendance-page-head' : 'page-head'}><div><p className="eyebrow">HR &amp; Operations</p><h1>{title}</h1></div>
+        {section !== 'attendance' && section !== 'overview' && section !== 'projects' && section !== 'employees' && section !== 'offers' && section !== 'agreements' && section !== 'experience' && section !== 'letterhead' && section !== 'payslips' && section !== 'performance' && (section !== 'government' || sectionQuery === 'records=1') && <div className="page-head"><div><p className="eyebrow">HR &amp; Operations</p><h1>{title}</h1></div>
         </div>}
         {error && <div className="error" role="alert">{error} <button onClick={() => void reload()}>Refresh records</button></div>}
         {section === 'overview' && <Overview user={user} staff={staff} soon={held} offersInReview={review} offersLoading={loading && canRead} onNavigate={hash => { window.location.hash = hash; }}
@@ -453,9 +454,9 @@ function Workspace({ user, staff }: { user: User; staff: PortalSession }) {
                   <button type="button" key={label} aria-pressed={employeeModel === value}
                     onClick={() => { setEmployeeModel(value); setAdditionalEmployees(null); }}>{label}</button>)}
               </div>
-              <select aria-label="Employment status filter" value={employeeStatus} onChange={event => { setEmployeeStatus(event.target.value); setAdditionalEmployees(null); }}>
+              <PortalSelect label="Employment status filter" value={employeeStatus} onChange={value => { setEmployeeStatus(value); setAdditionalEmployees(null); }}>
                 <option value="">All statuses</option><option>Active</option><option>On leave</option><option>Inactive</option>
-              </select>
+              </PortalSelect>
             </div>
           <section className="panel employee-directory-panel" aria-label="Employee directory">
             {employeesPending && !filteredEmployees.length ? <SkeletonTable columns={6}/> : filteredEmployees.length > 0 && <div className="table-wrap stack"><table className="employee-directory"><thead><tr>

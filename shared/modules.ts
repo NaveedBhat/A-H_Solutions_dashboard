@@ -25,6 +25,11 @@ export function attendanceElapsedMinutes({ date, checkIn, checkInDate, checkOut,
   return Math.max(0, (countedEnd - countedStart) / 60_000);
 }
 
+export function attendanceWorkedMinutes(times: AttendanceTimes) {
+  const elapsed = attendanceElapsedMinutes(times);
+  return elapsed === undefined ? undefined : Math.max(0, elapsed - (times.unpaidBreakMinutes ?? 0));
+}
+
 export function formatWorkedHours(times: AttendanceTimes) {
   const elapsed = attendanceElapsedMinutes(times);
   const breakMinutes = times.unpaidBreakMinutes ?? 0;

@@ -29,6 +29,7 @@ test('employees can be exported and imported from a spreadsheet', async ({ page 
   await page.getByLabel('Work email').fill('hr@example.test');
   await page.getByLabel('Password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByText('CSV tools', { exact: true }).click();
   await expect(page.getByRole('button', { name: 'Export CSV' })).toBeVisible();
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export CSV' }).click();

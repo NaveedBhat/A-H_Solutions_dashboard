@@ -1,8 +1,9 @@
+import { adminAttendanceMonthly, adminAttendanceToday } from './adminAttendance';
 import type { OfficeClockWindow } from '../shared/officeClock';
 import { isLocalDemo } from './environment';
 import { z } from 'zod';
 import { businessDate, identifier, offerActionSchema, type Employee, type ProjectAssignment, type Staff } from '../shared/domain';
-import { allGovernmentProjectsId, allGovernmentProjectsLabel, governmentAgreementRole, agreementParticulars, agreementRoles, agreementTemplateCollection, designationTemplateSchema, calculatePay, canCreateModule, canReadModule, isDocumentModule, isFieldLeader, isModule, milestoneSchema, moduleSchemas, type AttendanceWorkLocation, type DesignationTemplate, type ModuleInput, type ModuleKey, type ModuleRecord } from '../shared/modules';
+import { allGovernmentProjectsId, allGovernmentProjectsLabel, governmentAgreementRole, agreementParticulars, agreementRoles, agreementTemplateCollection, designationTemplateSchema, calculatePay, payrollPeriod, attendanceStatuses, attendanceWorkLocations, canCreateModule, canReadModule, isDocumentModule, isFieldLeader, isModule, milestoneSchema, moduleSchemas, type AttendanceWorkLocation, type DesignationTemplate, type ModuleInput, type ModuleKey, type ModuleRecord } from '../shared/modules';
 import { officialPdf, readUpload } from './archive';
 import { provisionFieldIdentity } from './credentials';
 import { serverPdf, type Env } from './environment';
@@ -163,6 +164,13 @@ async function attendanceClock(request: Request, db: Database, staff: Staff, url
     employeeId: identifier, action: z.enum(['check-in', 'check-out']),
   }).parse(await body(request)) : null;
   const employeeId = command?.employeeId ?? identifier.parse(url.searchParams.get('employee'));
+  const requestedDate = url.searchParams.get('date');
+  if (!command && requestedDate !== null) {
+    const date = z.iso.date().parse(requestedDate);
+    const id = await deterministicId('attendance-', employeeId + '/' + date);
+    const entry = await db.get<ModuleRecord<'attendance'>>(collection('attendance'), id);
+    return json({ record: entry?.data });
+  }
   return recordAttendanceClock(db, staff.uid, employeeId, command?.action);
 }
 
@@ -391,6 +399,16 @@ export async function moduleApi(request: Request, env: Env, staff: Staff) {
   ensure(canReadModule(key, staff.role, staff.uid), 403, 'This register is restricted.');
   ensure(!isFieldLeader(staff) || request.method === 'GET', 403, 'Field leader access is read-only.');
   const db = database(env);
+  if (key === 'attendance' && id === 'monthly' && !operation && request.method === 'GET') {
+    ensure(staff.role === 'admin', 403, 'Only administrators can view monthly team attendance.');
+    const month = payrollPeriod.parse(url.searchParams.get('month') ?? businessDate().slice(0, 7));
+    ensure(month <= businessDate().slice(0, 7), 400, 'Choose the current month or an earlier month.');
+    return adminAttendanceMonthly(db, month);
+  }
+  if (key === 'attendance' && id === 'today' && !operation && request.method === 'GET') {
+    ensure(staff.role === 'admin', 403, 'Only administrators can view today’s attendance summary.');
+    return adminAttendanceToday(db);
+  }
   if (key === 'attendance' && id === 'clock' && !operation && ['GET', 'POST'].includes(request.method)) {
     return attendanceClock(request, db, staff, url);
   }
@@ -403,17 +421,25 @@ export async function moduleApi(request: Request, env: Env, staff: Staff) {
       const filters = z.object({ project: identifier.nullable(), from: z.iso.date().nullable(), to: z.iso.date().nullable() })
         .parse({ project: url.searchParams.get('project'), from: url.searchParams.get('from'), to: url.searchParams.get('to') });
       if (filters.from && filters.to) ensure(filters.from <= filters.to, 400, 'The start date must precede the end date.');
+      const attendance = key === 'attendance' ? z.enum(attendanceStatuses).nullable().parse(url.searchParams.get('attendance')) : null;
+      const workLocation = key === 'attendance' ? z.enum(attendanceWorkLocations).nullable().parse(url.searchParams.get('workLocation')) : null;
+      const closed = key === 'attendance' && url.searchParams.get('review') === 'closed';
       const scoped = staff.role === 'field';
       const position = key === 'agreements' ? z.enum(agreementRoles).optional().parse(url.searchParams.get('position') ?? undefined) : undefined;
       const view = url.searchParams.get('view');
       const voided = key === 'agreements' ? view === 'voided' ? true : view === 'current' ? false : undefined : undefined;
       const phrase = (url.searchParams.get('q') ?? '').trim().slice(0, 60).toLowerCase();
-      if (!scoped && !states.length && !filters.project && !filters.from && !filters.to) {
+      if (!scoped && !states.length && !filters.project && !filters.from && !filters.to && !attendance && !workLocation && !closed) {
         return json(await db.list<ModuleRecord>(collection(key), url.searchParams.get('cursor'), { search: phrase, position, voided }));
       }
       const items = scoped ? await db.query<ModuleRecord>(collection(key), 'projectScope', await visibleProjects(db, staff))
-        : await db.find<ModuleRecord>(collection(key), { states, project: filters.project, from: filters.from, to: filters.to, search: phrase, position, voided });
+        : await db.find<ModuleRecord>(collection(key), { states, project: filters.project, from: filters.from, to: filters.to, search: phrase, position, voided, attendance, workLocation, closed });
       return json({ next: null, items: items.filter(record => {
+        if (key === 'attendance') {
+          const entry = record as ModuleRecord<'attendance'>;
+          if ((attendance && entry.input.attendance !== attendance) || (workLocation && entry.input.workLocation !== workLocation)
+            || (closed && entry.attendanceClockOpen)) return false;
+        }
         if (key === 'projects' && record.state === 'inactive' && !states.includes('inactive')) return false;
         if (scoped && phrase.length >= 2 && ![record.title, record.employee?.name, record.employee?.code].join(' ').toLowerCase().includes(phrase)) return false;
         const date = 'date' in record.input ? record.input.date : undefined;

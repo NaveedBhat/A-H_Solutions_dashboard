@@ -1,3 +1,4 @@
+import { PortalSelect } from './PortalSelect';
 import { useId } from 'react';
 import { SquareCheck, SquareX } from 'lucide-react';
 import { formatMoney } from '../shared/domain';
@@ -117,15 +118,16 @@ export function AgreementCompensation({ role, amounts, changeAmount, templateOnl
         <strong>{choice === 'applicable' ? 'Applicable' : 'Not Applicable'}</strong>
       </label>)}</div>
     </fieldset>;
-    return <label key={key}>{fieldLabel}{field.choices
-      ? <select value={amount(key)} onChange={event => changeAmount(key, event.target.value)}>
+    const FieldContainer = field.choices ? 'div' : 'label';
+    return <FieldContainer key={key} className={field.choices ? 'portal-select-field' : undefined}>{fieldLabel}{field.choices
+      ? <PortalSelect label={fieldLabel} value={amount(key)} onChange={value => changeAmount(key, value)}>
         {field.choices.map(choice => <option key={choice} value={choice}>{choice[0].toUpperCase() + choice.slice(1)}</option>)}
-      </select>
+      </PortalSelect>
       : <input type="number" min={templateOnly && key === 'baseline' ? 0.01 : field.min} max={field.max ?? 1_000_000}
         step={field.type === 'money' || ['multiplier', 'profitShare', 'fallbackProfitPercent'].includes(key) ? .01 : 1}
         required={!field.optional} value={amount(key)} onChange={event => changeAmount(key, event.target.value)}
         placeholder={key === 'achievedPerformance' && metrics ? `Leave blank for the full target (${rupees(metrics.targetGrossProfit)})` : undefined}/>}
-    </label>;
+    </FieldContainer>;
   }
 
   return <section className={developer ? 'agreement-card agreement-salary-card' : 'agreement-card'} aria-labelledby={headingId}>

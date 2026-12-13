@@ -1,3 +1,4 @@
+import { PortalSelect } from './PortalSelect';
 import { type FormEvent } from 'react';
 import { Archive, ArchiveRestore, Pencil, Trash2, X } from 'lucide-react';
 import type { ModuleRecord } from '../shared/modules';
@@ -38,10 +39,10 @@ export function ProjectForm({ existing, codes, busy, onSave, onCancel }: {
       <label>Client / Partner *<input name="client" required defaultValue={input?.client} placeholder="e.g. Reliance Jio / Google Pay"/></label>
       <label>Location *<input name="territory" required defaultValue={input?.territory} placeholder="Srinagar, J&K"/></label>
       <label>Project Manager *<input name="manager" required defaultValue={input?.manager} placeholder="Ahmad Hassan"/></label>
-      <label>Status *<select name="stage" required defaultValue={input?.stage ?? ''}>
+      <div className="portal-select-field"><span>Status *</span><PortalSelect label="Status" name="stage" required defaultValue={input?.stage ?? ''}>
         <option value="" disabled>Select status</option>
         {['Planning', 'Active', 'On hold', 'Completed'].map(stage => <option key={stage}>{stage}</option>)}
-      </select></label>
+      </PortalSelect></div>
       <label className="project-full">Scope &amp; Operational Description<textarea name="notes" defaultValue={input?.notes} placeholder="Brief operational overview..." maxLength={900} rows={3}/></label>
       <div className="actions project-full">
         <button type="button" className="button" onClick={onCancel} disabled={busy}>Cancel</button>

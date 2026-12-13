@@ -1,3 +1,4 @@
+import { PortalSelect } from './PortalSelect';
 import { useEffect, useState, type FormEvent } from 'react';
 import type { User } from 'firebase/auth';
 import type { ProjectAssignment } from '../shared/domain';
@@ -42,9 +43,9 @@ export function Milestones({ items, busy, onSave }: {
       {existing && <input type="hidden" name="id" value={existing.id}/>}
       <label>Milestone<input name="title" required maxLength={120} defaultValue={existing?.title}/></label>
       <label>Due date<input type="date" name="dueOn" required defaultValue={existing?.dueOn}/></label>
-      <label>Milestone status<select name="status" defaultValue={existing?.status}>
+      <div className="portal-select-field"><span>Milestone status</span><PortalSelect label="Milestone status" name="status" defaultValue={existing?.status}>
         <option>Planned</option><option>In progress</option><option>Completed</option>
-      </select></label>
+      </PortalSelect></div>
       <button className="button primary" disabled={busy}>Save milestone</button>
       <button type="button" className="button" onClick={() => setEdit(null)}>Cancel</button>
     </form> : <button type="button" className="button" onClick={() => setEdit('new')}>Add milestone</button>)}

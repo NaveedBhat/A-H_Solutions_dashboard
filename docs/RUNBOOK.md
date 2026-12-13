@@ -12,7 +12,7 @@
 Nothing is public: the browser can only call the Worker, which checks the signed-in person's role on every request.
 
 ## Routine
-- **Monthly (put it in a calendar):** Overview → System → **Download full backup**. Store the file somewhere private and separate from Cloudflare (it contains personal and payroll data). Then **Check issued PDFs**; if it lists problems, press **Repair from backup copies**.
+- **Monthly (put it in a calendar):** Overview → System → **Download full backup**. Store the file somewhere private and separate from Cloudflare (it contains personal and payroll data). The dashboard downloads a consistent database snapshot up to roughly 4 MiB. For larger databases, use the D1 SQL export (see README). Then **Check issued PDFs**; if it lists problems, press **Repair from backup copies**.
 - **After every month-end payroll lock:** download a backup.
 - **Uptime:** point a free monitor at `/api/health` (it returns 200 when the database and storage are reachable, 503 otherwise).
 - **Staff leaving:** Administration → Staff access → Edit access → Revoked. Access ends on their next request. (Field accounts can also be deactivated in Field credentials.)
@@ -91,4 +91,4 @@ Administrators open **Administration → Staff access**.
 - **How long:** **30 days.** Older entries are deleted for good, from the Activity log screen and from the database. This happens automatically: a daily scheduled job (`triggers` in `wrangler.jsonc`, 21:30 UTC) and also each time an administrator opens the Activity log. Nothing needs to be done by hand.
 - **Keeping older history:** the full backup (System → Download full backup) includes the current log. Download it before an entry's 30 days are up if you need it later; once deleted, an entry cannot be brought back (a restore of an older backup would bring it back, and the next daily clean-up would remove it again).
 - **Deploying this change:** run `npm run db:migrate` **before** `npm run deploy`, and deploy straight after. The migration moves the existing entries into the new table. If any entry was written by the old version between the two steps, run the migration file once more (`npx wrangler d1 execute ah-dashboard --remote --file migrations/0002_audit_log.sql`); it only moves what is still in the old place. `npm run deploy` also registers the daily schedule.
-- **Restoring a backup:** `restore-backup.ts` puts the Activity log back into `audit_log`. Pass `--db ah-dashboard-local --env local` when rehearsing locally.
+- **Restoring a backup:** `restore-backup.ts` puts the Activity log back into `audit_log`. Pass `--local --persist-to <scratch-dir>` when rehearsing locally. A remote restore requires `--remote` explicitly. Restore merges records by ID. Employee access records, leave, attendance, profile corrections and settings are included in the D1 backup. Firebase Auth accounts and R2 objects have separate backups.

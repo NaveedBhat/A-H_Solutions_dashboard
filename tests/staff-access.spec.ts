@@ -91,7 +91,8 @@ test('administrators can grant, change, revoke and restore access from the dashb
   expect((await (await request.get('/api/session', staff)).json()).role).toBe('hr');
 
   await row.getByRole('button', { name: /Edit access/ }).click();
-  await page.getByRole('combobox', { name: 'Role', exact: true }).selectOption('payroll');
+  await page.getByRole('button', { name: /^Role / }).click();
+  await page.getByRole('option', { name: 'Payroll staff', exact: true }).click();
   await page.getByRole('button', { name: 'Save access' }).click();
   await expect(row).toContainText('Payroll staff');
   expect((await (await request.get('/api/session', staff)).json()).role).toBe('payroll');
@@ -100,13 +101,15 @@ test('administrators can grant, change, revoke and restore access from the dashb
   })).status()).toBe(409);
 
   await row.getByRole('button', { name: /Edit access/ }).click();
-  await page.getByRole('combobox', { name: 'Access', exact: true }).selectOption('false');
+  await page.getByRole('button', { name: /^Access / }).click();
+  await page.getByRole('option', { name: 'Revoked', exact: true }).click();
   await page.getByRole('button', { name: 'Save access' }).click();
   await expect(row).toContainText('Revoked');
   expect((await request.get('/api/session', staff)).status()).toBe(401);
 
   await row.getByRole('button', { name: /Edit access/ }).click();
-  await page.getByRole('combobox', { name: 'Access', exact: true }).selectOption('true');
+  await page.getByRole('button', { name: /^Access / }).click();
+  await page.getByRole('option', { name: 'Active', exact: true }).click();
   await page.getByRole('button', { name: 'Save access' }).click();
   await expect(row).toContainText('Active');
   expect((await request.get('/api/session', staff)).status()).toBe(200);

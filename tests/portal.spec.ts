@@ -25,8 +25,7 @@ test('HR submits an offer, admin archives the exact PDF, and a fresh HR session 
     await hr.getByRole('button', { name: 'New offer letter' }).click();
     const picker = hr.getByLabel('Employee', { exact: true });
     await picker.fill('Amina');
-    await expect(hr.locator('#offer-employees option[value="Amina Dar · DEMO-001"]')).toHaveCount(1);
-    await picker.fill('Amina Dar · DEMO-001');
+    await hr.getByRole('option', { name: 'Amina Dar · DEMO-001', exact: true }).click();
     await hr.getByRole('button', { name: 'Create draft' }).click();
     await expect(hr.getByRole('button', { name: 'Submit for approval' })).toBeEnabled();
     const submitResponse = hr.waitForResponse(response => response.url().endsWith('/action') && response.ok());
@@ -40,9 +39,11 @@ test('HR submits an offer, admin archives the exact PDF, and a fresh HR session 
     await row.getByRole('button', { name: 'Open offer letter' }).click();
     await admin.getByRole('button', { name: 'Approve offer' }).click();
     await expect(admin.getByRole('dialog').getByText('Approved', { exact: false })).toBeVisible();
-    const issuedRecord = admin.waitForResponse(response => response.url().includes(`/offers/${submitted.id}/action`) && response.ok());
+    const issuedRecord = admin.waitForResponse(response => response.url().includes(`/offers/${submitted.id}/action`) && response.request().method() === 'POST');
     await admin.getByRole('button', { name: 'Issue offer', exact: true }).click();
-    const record = await (await issuedRecord).json();
+    const issuance = await issuedRecord;
+    expect(issuance.ok(), await issuance.text()).toBe(true);
+    const record = await issuance.json();
     expect(record.state).toBe('issued');
     expect(record.checksum).toMatch(/^[a-f0-9]{64}$/);
     await expect(admin.getByTitle('Issued PDF')).toBeVisible();
@@ -63,7 +64,7 @@ test('HR submits an offer, admin archives the exact PDF, and a fresh HR session 
 
     await signIn(fresh, 'hr', '#employees');
     await fresh.getByRole('button', { name: 'Amina Dar', exact: true }).click();
-    await fresh.getByText('History & Issued Documents', { exact: true }).click();
+    await fresh.getByText('History & issued documents', { exact: true }).click();
     const archived = fresh.waitForResponse(response => response.url().includes(`/offers/${record.id}/pdf`) && response.ok());
     await fresh.locator(`[data-issued-id="${record.id}"]`).getByRole('button', { name: 'View PDF' }).click();
     const pdf = await (await archived).body();

@@ -1,3 +1,4 @@
+import { PortalSelect } from './PortalSelect';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { User } from 'firebase/auth';
 import { Plus, ShieldCheck } from 'lucide-react';
@@ -15,15 +16,13 @@ function FieldProject({ user, onChange }: { user: User; onChange: (project?: Sta
   if (error) return <p role="alert" className="error">{error}</p>;
   if (!data) return <p role="status" className="form-hint">Loading available projects…</p>;
   if (!data.length) return <p className="form-hint">No active projects are available to assign. This account will have no project access.</p>;
-  return <label>Initial project
-    <select defaultValue="" onChange={event => {
-      const project = data.find(item => `${item.module}/${item.id}` === event.target.value);
+  return <div className="portal-select-field"><span>Initial project</span><PortalSelect label="Initial project" defaultValue="" onChange={value => {
+      const project = data.find(item => `${item.module}/${item.id}` === value);
       onChange(project && { id: project.id, module: project.module });
     }}>
       <option value="">No project access</option>
       {data.map(item => <option key={`${item.module}/${item.id}`} value={`${item.module}/${item.id}`}>{item.title}</option>)}
-    </select>
-  </label>;
+    </PortalSelect></div>;
 }
 
 function AccessForm({ user, account, busy, onCancel, onSave }: {
@@ -47,13 +46,13 @@ function AccessForm({ user, account, busy, onCancel, onSave }: {
         <label>Full name<input name="displayName" required maxLength={120} autoFocus/></label>
         <label>Work email<input name="email" type="email" required maxLength={250}/></label>
       </>}
-      <label>Role<select value={role} autoFocus={Boolean(account)} onChange={event => {
-        setRole(event.target.value as Role);
+      <div className="portal-select-field"><span>Role</span><PortalSelect label="Role" value={role} autoFocus={Boolean(account)} onChange={value => {
+        setRole(value as Role);
         setProject(undefined);
-      }}>{roles.map(value => <option value={value} key={value}>{roleNames[value]}</option>)}</select></label>
-      {account && <label>Access<select name="active" defaultValue={String(account.active)}>
+      }}>{roles.map(value => <option value={value} key={value}>{roleNames[value]}</option>)}</PortalSelect></div>
+      {account && <div className="portal-select-field"><span>Access</span><PortalSelect label="Access" name="active" defaultValue={String(account.active)}>
         <option value="true">Active</option><option value="false">Revoked</option>
-      </select></label>}
+      </PortalSelect></div>}
       {role === 'field' && (!account || !account.projectIds.length) && <FieldProject user={user} onChange={setProject}/>}
     </div>
     <p className="form-hint">{account

@@ -1,3 +1,4 @@
+import { calendarSettingWrite } from './attendanceCalendar';
 import { z } from 'zod';
 import { businessDate, identifier, type Employee, type Staff } from '../shared/domain';
 import { defaultLeavePolicy, leaveStatus, leaveTypes, type LeavePolicy, type LeaveRequest } from '../shared/employeeLeave';
@@ -57,7 +58,12 @@ export async function adminLeave(request: Request, env: Env, staff: Staff, polic
     if (request.method === 'GET') return json(await readLeavePolicy(db));
     const policy = z.object({ paid: z.number().int().min(0).max(365), sick: z.number().int().min(0).max(365), holidays: z.array(z.iso.date()).max(366) }).strict().parse(await body(request));
     const previous = await db.get<LeavePolicy>('portalMeta', policyId);
-    await db.commit([{ collection: 'portalMeta', id: policyId, data: { ...policy, holidays: [...new Set(policy.holidays)].sort() }, updateTime: previous?.updateTime }, audit(staff, 'set-leave-policy', policyId)], guard);
+    const saved = { ...policy, holidays: [...new Set(policy.holidays)].sort() };
+    const before = previous?.data ?? defaultLeavePolicy;
+    const holidayHistory = before.holidays.join(',') !== saved.holidays.join(',')
+      ? [await calendarSettingWrite(db, policyId, before, saved)] : [];
+    await db.commit([{ collection: 'portalMeta', id: policyId, data: saved, updateTime: previous?.updateTime },
+      ...holidayHistory, audit(staff, 'set-leave-policy', policyId)], guard);
     return json(await readLeavePolicy(db));
   }
   const today = businessDate();

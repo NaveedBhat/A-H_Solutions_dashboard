@@ -43,7 +43,7 @@ export function OfficeHoursSettings({ user }: { user: User }) {
   }
 
   return <section className="panel office-hours-settings" aria-labelledby="office-hours-heading">
-    <header><h2 id="office-hours-heading">Office hours</h2><p>Check-in opens 30 minutes before the start time. Work time counts within these hours, and open employee shifts close at the end time. All times are in IST.</p></header>
+    <header><h2 id="office-hours-heading">Office hours</h2><p>Check-in opens 30 minutes before the start time. Work time counts within these hours, and open employee shifts close at the end time. Changes apply from today. All times are in IST.</p></header>
     {saved !== undefined && <form onSubmit={save}>
       <div className="office-hours-times">
         <label>Starts<input type="time" required value={draft.start} onChange={event => setDraft({ ...draft, start: event.target.value })}/></label>

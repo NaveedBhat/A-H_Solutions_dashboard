@@ -50,6 +50,7 @@ test('every page has a clean CSV download', async ({ page }) => {
   for (const [hash, name, header] of pages) {
     await page.goto('/' + hash);
     await page.reload();   // a fresh page each time, so the button we click belongs to this page
+    if (hash === '#employees') await page.getByText('CSV tools', { exact: true }).click();
     const button = page.getByRole('button', { name: /^(Download CSV|Export CSV|Download history \(CSV\))$/ }).first();
     await expect(button, hash).toBeVisible();
     const [download] = await Promise.all([page.waitForEvent('download', { timeout: 45_000 }), button.click()]);

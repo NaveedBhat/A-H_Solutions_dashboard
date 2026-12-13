@@ -1,3 +1,4 @@
+import { PortalSelect } from './PortalSelect';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { api } from './client';
@@ -109,11 +110,10 @@ export function TemplateEditor({ user, initialDoc = 'offer' }: { user: User; ini
       <p className="template-note">{templateDocs[doc].description}</p>
       <p className="template-status">Live wording: {state.version ? `version ${state.version}, published ${when(state.publishedAt)} by ${state.publishedBy}` : 'original wording'}.
         {state.draft && <> <strong>Unpublished draft</strong> saved {when(state.draftAt)} by {state.draftBy}.</>}{dirty && <> <strong>You have unsaved changes.</strong></>}</p>
-      {doc === 'agreement' && <label className="template-role">Agreement role
-        <select value={role} onChange={event => {
-          const chosen = agreementRoles.find(item => item === event.target.value);
+      {doc === 'agreement' && <div className="portal-select-field template-role"><span>Agreement role</span><PortalSelect label="Agreement role" value={role} onChange={value => {
+          const chosen = agreementRoles.find(item => item === value);
           if (chosen) { setRole(chosen); setPdf(''); focused.current = null; }
-        }}>{agreementRoles.map(item => <option key={item}>{item}</option>)}</select></label>}
+        }}>{agreementRoles.map(item => <option key={item}>{item}</option>)}</PortalSelect></div>}
       <details className="template-tags"><summary>Tags you can use (click inside a paragraph, then choose one)</summary>
         <div>{[...new Set(sections.flatMap(section => section.tags))].map(tag => <button type="button" className="tag" key={tag} title={tagHelp[tag]} onMouseDown={event => event.preventDefault()} onClick={() => insertTag(tag)}>{`{{${tag}}}`} <small>{tagHelp[tag]}</small></button>)}</div>
         <p>Tags are replaced with the person's real details when the document is made. Salary figures and payouts are always generated and cannot be typed here.</p></details>

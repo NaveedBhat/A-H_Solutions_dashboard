@@ -119,7 +119,7 @@ export function EmployeeAttendanceReport({ attendance, leave, joiningDate }: {
     const request = requested.get(date);
     const status = reportDayStatus({
       date, today: attendance.today, joiningDate, workdays: attendance.officeHours?.weekdays,
-      holidays: leave.policy.holidays, recorded: day?.status, request,
+      holidays: leave.policy.holidays, calendarDay: attendance.calendar?.[date], recorded: day?.status, request,
     });
     return { date, day, request, status };
   });

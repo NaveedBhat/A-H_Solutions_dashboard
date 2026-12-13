@@ -42,13 +42,11 @@ test('only never-issued documents can be discarded, by an administrator, with a 
   expect((await request.get(`/api/offers/${approved}/record`, { headers: admin })).ok()).toBe(true);
 
   // Other document types use the same rule.
-  const person = await (await request.get('/api/employees/DEMO-001', { headers: admin })).json();
   const letter = await request.post('/api/modules/experience', { headers: admin, data: { employeeId: 'DEMO-001', date: '2026-12-02', endDate: '2026-12-01', notes: '' } });
-  if (letter.ok() && person.joiningDate <= '2026-12-01') {
-    const { id } = await letter.json();
-    expect((await request.post(`/api/modules/experience/${id}/revision`, { headers: admin, data: { action: 'discard', reason: 'Wrong person' } })).ok()).toBe(true);
-    expect((await request.get(`/api/modules/experience/${id}/record`, { headers: admin })).status()).toBe(404);
-  }
+  expect(letter.ok(), await letter.text()).toBe(true);
+  const { id } = await letter.json();
+  expect((await request.post(`/api/modules/experience/${id}/revision`, { headers: admin, data: { action: 'discard', reason: 'Wrong person' } })).ok()).toBe(true);
+  expect((await request.get(`/api/modules/experience/${id}/record`, { headers: admin })).status()).toBe(404);
 });
 
 test('discarding a replacement draft frees the original to be reissued again', async ({ page, request }) => {

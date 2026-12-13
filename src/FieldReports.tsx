@@ -1,3 +1,4 @@
+import { PortalSelect } from './PortalSelect';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Check, Download, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import type { User } from 'firebase/auth';
@@ -206,10 +207,10 @@ export function FieldReports({ user, staff, queue }: { user: User; staff: Staff;
     </div>
     {canCreate && !queue && <form key={activity} className="panel record-form experience-form" onSubmit={save}>
       <h2>Log Daily {reportTitle} {revisit ? 'Visits' : 'Activations'}</h2>
-      <label>{person} *<select name="employee" defaultValue="" required>
+      <div className="portal-select-field"><span>{person} *</span><PortalSelect label={person} name="employee" defaultValue="" required>
         <option value="" disabled>{loading ? 'Loading employees…' : 'Select ' + person.toLowerCase()}</option>
         {options?.employees.map(employee => <option key={employee.id} value={employee.id}>{employee.label}</option>)}
-      </select></label>
+      </PortalSelect></div>
       {revisit && <fieldset className="reports-role"><legend>Team Role (FSC / TL / ASM) *</legend>
         <div className="reports-segment">{reportRoles.map(role => <button type="button" key={role} className="button"
           aria-pressed={teamRole === role} onClick={() => setTeamRole(role)}>{role}</button>)}</div>

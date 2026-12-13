@@ -1,8 +1,11 @@
-// Local demo data: sign-in accounts in the Auth emulator and matching staff + a sample employee in the local D1 database.
+// Local demo data: Auth emulator accounts, matching D1 staff and a synthetic signing image.
 //   firebase emulators:start --only auth --project demo-ah-portal      (in one terminal)
 //   npm run db:migrate:local && node scripts/seed-local.mjs
 import { execFileSync } from 'node:child_process';
-import { writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const auth = 'http://127.0.0.1:9191/identitytoolkit.googleapis.com/v1';
 const password = 'LocalPreview26!';
@@ -27,9 +30,16 @@ for (const [email, displayName, role] of accounts) {
   const { localId } = await response.json();
   sql.push(insert('portalStaff', localId, { uid: localId, displayName, role, projectIds: [], active: true }));
 }
-const file = new URL('../.wrangler/seed-local.sql', import.meta.url).pathname;
-writeFileSync(file, sql.join('\n'));
+const dir = mkdtempSync(join(tmpdir(), 'ah-local-seed-'));
+const sqlFile = join(dir, 'seed.sql');
+const pngFile = join(dir, 'test-signature.png');
+const persistence = process.argv[2] ? ['--persist-to', process.argv[2]] : [];
+const local = ['--local', '--env', 'local', ...persistence];
 try {
-  execFileSync('node_modules/.bin/wrangler', ['d1', 'execute', 'ah-dashboard-local', '--local', '--env', 'local', '--file', file], { stdio: 'inherit' });
-} finally { rmSync(file, { force: true }); }
-console.info('Local accounts are ready.');
+  writeFileSync(sqlFile, sql.join('\n'));
+  execFileSync('node_modules/.bin/wrangler', ['d1', 'execute', 'ah-dashboard-local', ...local, '--file', sqlFile], { stdio: 'inherit' });
+  // A synthetic image in a dedicated local object. Company signatures use a separate object.
+  writeFileSync(pngFile, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACAAAAAICAIAAAAX52r4AAAAFklEQVR4nGMQUXCgKWIYtWDUgsFvAQCxSXQB2OwqHAAAAABJRU5ErkJggg==', 'base64'));
+  execFileSync('node_modules/.bin/wrangler', ['r2', 'object', 'put', 'ah-dashboard-local/private/signatures/local-test.png', ...local, '--file', pngFile], { stdio: 'inherit' });
+} finally { rmSync(dir, { recursive: true, force: true }); }
+console.info('Local accounts and synthetic signing image are ready.');

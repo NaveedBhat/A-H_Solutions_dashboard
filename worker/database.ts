@@ -49,6 +49,7 @@ function searchClause(phrase?: string | null, collection?: string, includeEmploy
   const part = (path: string) => `coalesce(json_extract(snapshot,'${path}'),'')`;
   const fields = ['$.title', '$.name', '$.code', '$.employee.name', '$.employee.code'];
   if (collection === 'portal_agreements') fields.push('$.input.particulars.code', '$.input.particulars.address', '$.input.customDesignation', '$.input.position');
+  if (collection === 'portal_attendance') fields.push('$.attendanceEmployee.code');
   if (includeEmployeeDetails) fields.push('$.project', '$.manager');
   const haystack = fields.map(part).join("||' '||");
   return { sql: ` AND lower(${haystack}) LIKE ? ESCAPE '\\'`, values: [`%${text.replace(/[\\%_]/g, match => '\\' + match)}%`] };
@@ -151,6 +152,28 @@ export function database(env: Env) {
     return { items: page.map(row => ({ id: row.id, sortAt: row.sort_at, data: parse<object>(row) })), next: rows.length > size && last ? `${last.sort_at}|${last.id}` : null };
   }
 
+  async function backupSnapshot(collections: readonly string[]) {
+    // One SQLite statement gives records and activity entries the same read snapshot.
+    const rows = await run<{ collection: string; id: string; sort_at: string; snapshot: string; total_bytes: number }>(
+      `WITH backup AS (
+        SELECT collection, id, sort_at, snapshot FROM records WHERE collection IN (${marks(collections.length)})
+        UNION ALL
+        SELECT 'portalAudit', CAST(id AS TEXT), at,
+          json_object('at', at, 'actor', actor, 'action', action, 'recordId', record_id, 'detail', detail)
+        FROM audit_log
+      ), sized AS (
+        SELECT *, SUM(length(CAST(snapshot AS BLOB)) + length(id) + length(sort_at) + 128) OVER () AS total_bytes FROM backup
+      )
+      SELECT collection, id, sort_at, CASE WHEN total_bytes <= ? THEN snapshot ELSE '' END AS snapshot, total_bytes
+      FROM sized WHERE total_bytes <= ? OR (collection, id) = (SELECT collection, id FROM backup LIMIT 1)`,
+      ...collections, 4 * 1024 * 1024, 4 * 1024 * 1024);
+    if (rows.length && !rows[0].snapshot) return null;
+    const result: Record<string, { id: string; sortAt: string; data: object }[]> =
+      Object.fromEntries(collections.map(collection => [collection, []]));
+    for (const row of rows) result[row.collection].push({ id: row.id, sortAt: row.sort_at, data: JSON.parse(row.snapshot) });
+    return result;
+  }
+
   /** Row counts per collection, for the system panel. */
   async function counts() {
     const [rows, audit] = await Promise.all([
@@ -187,7 +210,7 @@ export function database(env: Env) {
   }
 
   /** Register search by state, project and date range, done by the database instead of in memory. */
-  async function find<T>(collection: string, filter: { voided?: boolean; states?: string[]; position?: string; project?: string | null; from?: string | null; to?: string | null; search?: string | null }) {
+  async function find<T>(collection: string, filter: { voided?: boolean; states?: string[]; position?: string; project?: string | null; from?: string | null; to?: string | null; search?: string | null; attendance?: string | null; workLocation?: string | null; closed?: boolean; leaveDate?: string; leaveMonth?: string; limit?: number }) {
     const where = ['collection = ?'];
     const values: unknown[] = [collection];
     if (filter.states?.length) { where.push(`workflow_state IN (${marks(filter.states.length)})`); values.push(...filter.states); }
@@ -196,8 +219,13 @@ export function database(env: Env) {
     if (filter.from) { where.push('record_date >= ?'); values.push(filter.from); }
     if (filter.to) { where.push('record_date <= ?'); values.push(filter.to); }
     if (filter.position) { where.push("json_extract(snapshot, '$.input.position') = ?"); values.push(filter.position); }
+    if (filter.attendance) { where.push("json_extract(snapshot, '$.input.attendance') = ?"); values.push(filter.attendance); }
+    if (filter.workLocation) { where.push("json_extract(snapshot, '$.input.workLocation') = ?"); values.push(filter.workLocation); }
+    if (filter.closed) where.push("COALESCE(json_extract(snapshot, '$.attendanceClockOpen'), 0) = 0");
+    if (filter.leaveDate) { where.push("json_extract(snapshot, '$.date') = ?"); values.push(filter.leaveDate); }
+    if (filter.leaveMonth) { where.push("substr(json_extract(snapshot, '$.date'), 1, 7) = ?"); values.push(filter.leaveMonth); }
     const match = searchClause(filter.search, collection);
-    return (await run<Row>(`SELECT snapshot, rev FROM records WHERE ${where.join(' AND ')}${match.sql}${performanceDemoFilter(collection)}${agreementRegisterFilter(collection)}${projectRegisterFilter(collection, Boolean(filter.states?.includes('inactive')))} ORDER BY sort_at DESC, id DESC LIMIT ?`, ...values, ...match.values, ALL_LIMIT)).map(row => parse<T>(row));
+    return (await run<Row>(`SELECT snapshot, rev FROM records WHERE ${where.join(' AND ')}${match.sql}${performanceDemoFilter(collection)}${agreementRegisterFilter(collection)}${projectRegisterFilter(collection, Boolean(filter.states?.includes('inactive')))} ORDER BY sort_at DESC, id DESC LIMIT ?`, ...values, ...match.values, filter.limit ?? ALL_LIMIT)).map(row => parse<T>(row));
   }
 
   async function todayOperations(date: string, projectIds: string[] | null, territories: string[] | undefined, attendance: boolean, reports: boolean) {
@@ -386,6 +414,6 @@ export function database(env: Env) {
     return Number(result.meta.changes ?? 0);
   }
 
-  return { auditPage, auditSummary, pruneAudit, statement, employeeLinks, removeEmployeeLinks, guardEmployeeDeletion, projectUsage, guardProjectDeletion, employeeChoices, todayOperations, total, issuedSince, get, list, all, query, find, countByState, recentIssued, issuedDocuments, commit, counts, ping, dump };
+  return { auditPage, auditSummary, pruneAudit, statement, employeeLinks, removeEmployeeLinks, guardEmployeeDeletion, projectUsage, guardProjectDeletion, employeeChoices, todayOperations, total, issuedSince, get, list, all, query, find, countByState, recentIssued, issuedDocuments, commit, counts, ping, dump, backupSnapshot };
 }
 export type Database = ReturnType<typeof database>;

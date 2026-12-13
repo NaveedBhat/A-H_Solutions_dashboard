@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { backupCollections, issuedCollections } from '../shared/system';
+import { issuedCollections } from '../shared/system';
 import { api } from './client';
 import { shortDate } from './ui';
 
@@ -53,17 +53,9 @@ export function SystemPanel({ user }: { user: User }) {
   });
 
   const backup = () => run(async () => {
-    const data: Record<string, object[]> = {};
-    for (const collection of backupCollections) {
-      data[collection] = [];
-      let cursor: string | null = null;
-      do {
-        setStatus(`Collecting ${collection}… ${Object.values(data).reduce((sum, rows) => sum + rows.length, 0)} records`);
-        const page: { items: object[]; next: string | null } = await api(user, `/system/backup?collection=${collection}${cursor ? '&cursor=' + encodeURIComponent(cursor) : ''}`);
-        data[collection].push(...page.items); cursor = page.next;
-      } while (cursor);
-    }
-    const json = JSON.stringify({ app: 'ah-dashboard', format: 2, exportedAt: new Date().toISOString(), collections: data });
+    setStatus('Preparing a consistent database backup…');
+    const snapshot = await api<{ collections: Record<string, object[]> }>(user, '/system/backup');
+    const json = JSON.stringify(snapshot);
     const compressed = typeof CompressionStream === 'undefined' ? null
       : await new Response(new Blob([json]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
     const url = URL.createObjectURL(compressed ?? new Blob([json], { type: 'application/json' }));
@@ -71,7 +63,7 @@ export function SystemPanel({ user }: { user: User }) {
     link.href = url; link.download = `ah-dashboard-backup-${new Date().toISOString().slice(0, 10)}.json${compressed ? '.gz' : ''}`; link.click();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
     setLast(await api<{ at: string; by: string }>(user, '/system/backup-done', {}));
-    setStatus(`Backup downloaded: ${Object.values(data).reduce((sum, rows) => sum + rows.length, 0)} records. It contains personal and payroll data, so store it securely.`);
+    setStatus(`Backup downloaded: ${Object.values(snapshot.collections).reduce((sum, rows) => sum + rows.length, 0)} records. It contains personal and payroll data, so store it securely.`);
   });
 
   return <section className="panel">

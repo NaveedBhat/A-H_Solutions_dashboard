@@ -1,4 +1,4 @@
-import { Search } from 'lucide-react';
+import { PortalSuggestions } from './PortalSuggestions';
 import { useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import type { Employee } from '../shared/domain';
@@ -16,8 +16,7 @@ export function EmployeePicker({ user, name }: { user: User; name: string }) {
   const chosen = known.current.get(text);
   return <>
     <input type="hidden" name={name} value={chosen ?? ''}/>
-    <span className="search search-picker"><Search aria-hidden="true"/><input list="offer-employees" value={text} autoComplete="off" required aria-label="Employee" placeholder="Type a name or Employee ID"
-      onChange={event => { setText(event.target.value); event.currentTarget.setCustomValidity(known.current.has(event.target.value) ? '' : 'Choose an employee from the list.'); }}/></span>
-    <datalist id="offer-employees">{choices.map(employee => <option key={employee.id} value={label(employee)}/>)}</datalist>
+    <PortalSuggestions label="Employee" placeholder="Type a name or Employee ID" value={text}
+      valid={Boolean(chosen)} choices={choices.map(label)} onChange={setText}/>
   </>;
 }

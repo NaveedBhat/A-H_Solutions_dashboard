@@ -1,3 +1,4 @@
+import { PortalSelect } from './PortalSelect';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { CircleCheck, FilePenLine, Scale, ShieldCheck } from 'lucide-react';
 import { businessDate } from '../shared/domain';
@@ -112,13 +113,11 @@ export function AgreementForm({ existing, options, busy, loadEmployee, createDes
     <form className="record-form agreement-form" onSubmit={submit}>
       <h2 ref={heading} tabIndex={-1}>{existing ? `Edit agreement · ${existing.title}` : governmentOnly ? 'New Government Projects Agreement' : 'New Employee Agreement'}</h2>
       {revising && <p className="form-hint">Saving creates a revision draft for review and approval.</p>}
-      <label className="agreement-card">Auto-fill from existing employee (optional)
-        <select value={employeeId} disabled={Boolean(existing) || loadingEmployee || busy} onChange={event => void autofill(event.target.value)}>
+      <div className="portal-select-field agreement-card"><span>Auto-fill from existing employee (optional)</span><PortalSelect label="Employee" value={employeeId} disabled={Boolean(existing) || loadingEmployee || busy} onChange={value => void autofill(value)}>
           <option value="">— Enter details manually —</option>
           {employeeId && !options.employees.some(employee => employee.id === employeeId) && <option value={employeeId}>{particulars.name} · {particulars.code}</option>}
           {options.employees.map(employee => <option key={employee.id} value={employee.id}>{employee.label}</option>)}
-        </select>
-      </label>
+        </PortalSelect></div>
       {loadingEmployee && <p className="form-hint" role="status">Loading employee details…</p>}
       {employeeError && <p className="error" role="alert">{employeeError}</p>}
       {governmentOnly ? <section className="payslip-net"><div><strong>Government Projects Terms</strong><small>Fixed 35% net profit share across all government projects. No probation. Covers manpower planning, cost and resource estimates, hiring, and team management.</small></div></section> : <><fieldset className="agreement-role-picker" disabled={loadingEmployee}>
@@ -146,13 +145,13 @@ export function AgreementForm({ existing, options, busy, loadEmployee, createDes
         </label>
         {detail('emergencyContactName', 'Emergency Contact Name', { placeholder: 'Parent / Spouse Name' })}
         {detail('emergencyContactNumber', 'Emergency Contact Number', { type: 'tel', placeholder: '+91 97XXXXXXXX', maxLength: 32 })}
-        <label>Blood Group<select value={particulars.bloodGroup} onChange={event =>
-          setParticulars(current => ({ ...current, bloodGroup: event.target.value as AgreementParticulars['bloodGroup'] }))}>
+        <div className="portal-select-field"><span>Blood Group</span><PortalSelect label="Blood Group" value={particulars.bloodGroup} onChange={value =>
+          setParticulars(current => ({ ...current, bloodGroup: value as AgreementParticulars['bloodGroup'] }))}>
           <option value="">Select blood group (optional)</option>{bloodGroups.map(group => <option key={group}>{group}</option>)}
-        </select></label>
-        <label>Assigned Project<select value={selectedProject} required onChange={event => setProjectId(event.target.value)}>
+        </PortalSelect></div>
+        <div className="portal-select-field"><span>Assigned Project</span><PortalSelect label="Assigned Project" value={selectedProject} required onChange={value => setProjectId(value)}>
           {governmentOnly ? <option value={allGovernmentProjectsId}>{allGovernmentProjectsLabel}</option> : <option value="">Select project</option>}{projects.map(project => <option key={project.id} value={project.id}>{project.label}</option>)}
-        </select></label>
+        </PortalSelect></div>
         {governmentOnly && <label className="agreement-wide">Role / Designation<input readOnly value={governmentAgreementRole}/></label>}
         {(!governmentOnly && (developer || Boolean(existing && (particulars.dateOfBirth || particulars.designation || particulars.department || particulars.technicalScope)))) && <>
           <div className="form-grid agreement-wide">

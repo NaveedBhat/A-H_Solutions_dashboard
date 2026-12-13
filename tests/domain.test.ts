@@ -1,4 +1,7 @@
-import { reportDayStatus, leaveStatus, type LeaveRequest } from '../shared/employeeLeave';
+import { adminAttendanceMonthly } from '../worker/adminAttendance';
+import { backupCollections } from '../shared/system';
+import { attendanceCalendar, calendarSettingWrite } from '../worker/attendanceCalendar';
+import { reportDayStatus, leaveStatus, type LeaveRequest, type MonthlyTeamAttendance } from '../shared/employeeLeave';
 import { closeDueEmployeeShifts } from '../worker/employeePortal';
 import { nextOfficeCheckIn, upcomingOfficeWindow } from '../shared/officeClock';
 import { attendanceElapsedMinutes, calculatePay, formatWorkedHours } from '../shared/modules';
@@ -409,4 +412,68 @@ test('leave decisions preserve actual attendance and distinguish absence from au
   assert.equal(reportDayStatus({ ...day, recorded: 'Late', request }), 'Late');
   assert.equal(reportDayStatus({ ...day, holidays: [day.date], request }), 'Holiday');
   assert.equal(reportDayStatus({ ...day, date: '2026-12-13' }), 'Day Off');
+});
+
+test('office and holiday changes preserve historical attendance classifications', async () => {
+  const { env } = stand_in();
+  const db = database(env);
+  const oldHours = { start: '09:00', end: '17:00', weekdays: [1, 2, 3, 4, 5] };
+  const newHours = { start: '10:00', end: '18:00', weekdays: [2, 3, 4, 5, 6] };
+  const oldLeave = { paid: 12, sick: 6, holidays: ['2026-12-07'] };
+  const newLeave = { ...oldLeave, holidays: ['2026-12-08', '2026-12-19'] };
+  const effective = '2026-12-14';
+  await db.commit([
+    await calendarSettingWrite(db, 'employee-office-hours', oldHours, newHours, effective),
+    await calendarSettingWrite(db, 'employee-leave-policy', oldLeave, newLeave, effective),
+  ]);
+  const dates = ['2026-12-07', '2026-12-08', '2026-12-12', '2026-12-14', '2026-12-15', '2026-12-19'];
+  const calendar = await attendanceCalendar(db, dates, newHours, newLeave.holidays);
+  assert.deepEqual(dates.map(date => reportDayStatus({
+    date, today: '2026-12-20', joiningDate: '2026-12-01', holidays: newLeave.holidays, calendarDay: calendar[date],
+  })), ['Holiday', 'Absent', 'Day Off', 'Day Off', 'Absent', 'Holiday']);
+
+  const revisedHours = { ...newHours, weekdays: [1, 2, 3, 4, 5, 6] };
+  await db.commit([await calendarSettingWrite(db, 'employee-office-hours', newHours, revisedHours, effective)]);
+  const revised = await attendanceCalendar(db, dates, revisedHours, newLeave.holidays);
+  assert.deepEqual(revised['2026-12-12'], calendar['2026-12-12']);
+  assert.equal(revised[effective].scheduled, true);
+});
+
+test('monthly attendance retains past absences and holidays after an employment status change', async () => {
+  const db = database(stand_in().env);
+  const active = { id: 'history', code: 'HISTORY', name: 'History test', project: 'Test', status: 'Active', joiningDate: '2026-11-01' };
+  const inactive = { ...active, status: 'Inactive' };
+  await db.commit([
+    { collection: 'portalEmployees', id: active.id, data: active },
+    { collection: 'portalMeta', id: 'employee-office-hours', data: { start: '09:00', end: '17:00', weekdays: [1, 2, 3, 4, 5] } },
+    { collection: 'portalMeta', id: 'employee-leave-policy', data: { paid: 12, sick: 6, holidays: ['2026-11-02'] } },
+  ]);
+  const before = await (await adminAttendanceMonthly(db, '2026-11')).json() as MonthlyTeamAttendance;
+  assert.ok(before.employees[0].counts.Absent > 0);
+  assert.equal(before.employees[0].counts.Holiday, 1);
+  const stored = await db.get('portalEmployees', active.id);
+  await db.commit([
+    { collection: 'portalEmployees', id: active.id, updateTime: stored?.updateTime, data: inactive },
+    { collection: 'portalEmployment', id: 'change', data: {
+      employeeId: active.id, before: active, after: inactive, changedAt: '2026-12-01T09:00:00Z',
+    } },
+  ]);
+  assert.deepEqual(await (await adminAttendanceMonthly(db, '2026-11')).json(), before);
+  assert.deepEqual((await (await adminAttendanceMonthly(db, '2026-12')).json() as MonthlyTeamAttendance).employees, []);
+});
+
+test('database backup captures audit, attendance metadata and empty collections in the same read', async () => {
+  const { sqlite, env } = stand_in();
+  const db = database(env);
+  const history = [{ from: '', value: null }];
+  await db.commit([{ collection: 'portalMeta', id: 'employee-office-hours-history', data: history }]);
+  sqlite.exec("INSERT INTO audit_log (at, actor, action, record_id) VALUES ('2026-11-10', 'admin', 'test', 'audit-id')");
+  const snapshot = await db.backupSnapshot(backupCollections);
+  assert.ok(snapshot);
+  assert.deepEqual(snapshot.portalMeta[0].data, history);
+  assert.deepEqual(snapshot.portalEmployees, []);
+  assert.deepEqual(snapshot.portalAudit[0].data, { at: '2026-11-10', actor: 'admin', action: 'test', recordId: 'audit-id', detail: null });
+  sqlite.prepare("INSERT INTO records (collection,id,snapshot,sort_at) VALUES ('portalMeta','too-large',?,'2026-11-10')")
+    .run(JSON.stringify('a'.repeat(4 * 1024 * 1024)));
+  assert.equal(await db.backupSnapshot(backupCollections), null);
 });

@@ -1,4 +1,7 @@
-import { Award, LogIn, LogOut, Plus, Receipt, Search } from 'lucide-react';
+import { PortalSuggestions } from './PortalSuggestions';
+import { PortalSelect } from './PortalSelect';
+import { EmployeeDropdown } from './EmployeeDropdown';
+import { Award, Plus, Receipt, UserRound } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { businessDate, formatMoney, type Employee } from '../shared/domain';
 import { attendanceBreakIssue, attendanceElapsedMinutes, attendanceStatuses, attendanceTimeIssue, calculatePay, formatWorkedHours, moduleSchemas } from '../shared/modules';
@@ -9,6 +12,22 @@ import { initialField, moduleCatalog, type Field } from './moduleCatalog';
 type Choice = { manager?: string; compensation?: Employee['compensation']; joiningDate?: string; title?: string; project?: string; id: string; label: string; code?: string; projectId?: string; module?: ModuleKey; territory?: string };
 export type ModuleOptions = { projects: Choice[]; employees: Choice[]; designations?: DesignationTemplate[] };
 const noChoices = { projects: [], employees: [] };
+
+function ModuleEmployeeSuggestions({ field, employeeId, employees, onChange }: {
+  field: string; employeeId: string; employees: Choice[]; onChange: (id: string) => void;
+}) {
+  const [query, setQuery] = useState('');
+  const value = employees.find(item => item.id === employeeId)?.label ?? query;
+  const choices = employees.filter(item => item.label.toLowerCase().includes(value.trim().toLowerCase())).map(item => item.label);
+  return <>
+    <input type="hidden" name={field} value={employeeId}/>
+    <PortalSuggestions label="Search employee by name or code" placeholder="Type a name or code" value={value}
+      valid={Boolean(employeeId)} choices={choices} onChange={text => {
+        setQuery(text);
+        onChange(employees.find(item => item.label === text)?.id ?? '');
+      }}/>
+  </>;
+}
 
 function parseField(field: Field, data: FormData) {
   const value = data.get(field.key);
@@ -23,11 +42,13 @@ function parseField(field: Field, data: FormData) {
 
 type Benchmark = { target: number; completed: number; notes: string };
 
-export type AttendanceClockStatus = 'ready' | 'open' | 'recorded';
+export type AttendanceClockStatus = {
+  record?: ModuleRecord<'attendance'>;
+};
 
 type AttendanceClock = {
-  load: (employeeId: string) => Promise<AttendanceClockStatus>;
-  punch: (employeeId: string, action: 'check-in' | 'check-out') => Promise<ModuleRecord<'attendance'>>;
+  load: (employeeId: string, date: string) => Promise<AttendanceClockStatus>;
+  open: (record: ModuleRecord<'attendance'>) => void;
 };
 
 type ModuleFormProps = {
@@ -67,12 +88,10 @@ function ExperienceForm({ existing, options = noChoices, busy, onSave, onCancel 
     onSave({ ...data, employeeId });
   }}>
     <h2>{existing ? 'Edit Experience Letter' : 'Issue Experience Letter'}</h2>
-    {existing ? <label>Employee<span>{existing.title}</span></label> : <label>Employee
-      <select required value={employeeId} onChange={event => setEmployeeId(event.target.value)}>
+    {existing ? <label>Employee<span>{existing.title}</span></label> : <div className="portal-select-field"><span>Employee</span><PortalSelect label="Employee" required value={employeeId} onChange={value => setEmployeeId(value)}>
         <option value="" disabled>Select employee</option>
         {options.employees.map(item => <option key={item.id} value={item.id}>{item.label}{item.title && ' — ' + item.title}</option>)}
-      </select>
-    </label>}
+      </PortalSelect></div>}
     {employee && <dl className="experience-summary">
       <div><dt>Joining Date</dt><dd>{joiningDate ? experienceDate.format(new Date(joiningDate)) : '—'}</dd></div>
       <div><dt>Project</dt><dd>{employee.project || '—'}</dd></div>
@@ -110,12 +129,10 @@ function PayslipForm({ existing, options = noChoices, busy, onSave, onCancel }: 
     onSave({ ...input, notes: String(new FormData(event.currentTarget).get('notes') ?? '') });
   }}>
     <h2>{existing ? 'Edit Monthly Payslip' : 'Generate Monthly Payslip'}</h2>
-    {existing ? <label>Employee<span>{existing.title}</span></label> : <label>Select Employee
-      <select required value={employeeId} onChange={event => setEmployee(event.target.value)}>
+    {existing ? <label>Employee<span>{existing.title}</span></label> : <div className="portal-select-field"><span>Select Employee</span><PortalSelect label="Employee" required value={employeeId} onChange={value => setEmployee(value)}>
         <option value="" disabled>Select employee</option>
         {options.employees.map(item => <option key={item.id} value={item.id}>{item.label}{item.compensation && (item.compensation.model === 'target' ? ' — Target-Based' : ' — On-Roll')}</option>)}
-      </select>
-    </label>}
+      </PortalSelect></div>}
     <div className="form-grid">
       <label>Pay Month<span className="payslip-month">
         <input type="month" required value={period} data-empty={!period} onChange={e => setPeriod(e.target.value)}/>
@@ -124,9 +141,9 @@ function PayslipForm({ existing, options = noChoices, busy, onSave, onCancel }: 
       <label>Working Days<input type="number" required min="1" max="31" placeholder="26" value={days} onChange={e => setDays(e.target.value)}/></label>
       <label>Days Present<input type="number" required={source === 'manual'} disabled={source === 'approved'} min="0" max={days || 31} step=".5" placeholder={source === 'approved' ? 'From approved attendance' : '26'} value={source === 'manual' ? present : ''} onChange={e => setPresent(e.target.value)}/></label>
     </div>
-    <label>Attendance Source<select value={source} onChange={e => setSource(e.target.value === 'approved' ? 'approved' : 'manual')}>
+    <div className="portal-select-field"><span>Attendance Source</span><PortalSelect label="Attendance Source" value={source} onChange={value => setSource(value === 'approved' ? 'approved' : 'manual')}>
       <option value="manual">Enter days present manually</option><option value="approved">Use approved attendance</option>
-    </select></label>
+    </PortalSelect></div>
     <section className="payslip-calculator">
       <h3>{compensation?.model !== 'fixed' ? 'Target-Based Payout Calculator (80% / 100% Rule)' : 'On-Roll Salary Breakdown'}</h3>
       <div className="form-grid">
@@ -166,10 +183,10 @@ function CredentialsForm({ options, busy, onSave }: Pick<ModuleFormProps, 'busy'
       </div>
     </fieldset>
     <label>TL / ASM Full Name<input name="title" required placeholder="e.g. Tariq Ahmad"/></label>
-    <label>Assign Project Scope<select name="projectId" required defaultValue="">
+    <div className="portal-select-field"><span>Assign Project Scope</span><PortalSelect label="Assign Project Scope" name="projectId" required defaultValue="">
       <option value="" disabled>Select a project</option>
       {options.projects.map(project => <option key={project.id} value={project.id}>{project.label}{project.territory ? ' · ' + project.territory : ''}</option>)}
-    </select></label>
+    </PortalSelect></div>
     <label>Login Email<input name="email" type="email" required maxLength={250} placeholder="leader.name@gmail.com"/></label>
     <p className="form-hint">The account holder sets their password from the portal sign-in page.</p>
     <button className="button primary experience-save" disabled={busy || !options.projects.length}>
@@ -183,111 +200,116 @@ function AttendanceForm({ existing, options, busy, onSave, onCancel, directEdit,
   const [employeeId, setEmployee] = useState(existing?.input.employeeId ?? '');
   const [date, setDate] = useState(existing?.input.date ?? businessDate());
   const [checkOutDate, setCheckOutDate] = useState(existing?.input.checkOutDate ?? '');
-  const [checkIn, setCheckIn] = useState(existing?.input.checkIn ?? (existing ? '' : '09:30'));
+  const [checkIn, setCheckIn] = useState(existing?.input.checkIn ?? '');
   const [checkOut, setCheckOut] = useState(existing?.input.checkOut ?? '');
   const [breakValue, setBreakValue] = useState(existing?.input.unpaidBreakMinutes?.toString() ?? '');
+  const [attendance, setAttendance] = useState(existing?.input.attendance ?? 'Present');
+  const [reason, setReason] = useState('');
   const unpaidBreakMinutes = breakValue === '' ? undefined : Number(breakValue);
   const times = { checkIn: checkIn || undefined, checkOut: checkOut || undefined,
     checkOutDate: checkOutDate || undefined, unpaidBreakMinutes };
-  const elapsed = attendanceElapsedMinutes({ date, ...times });
-  const invalidTimes = Boolean((checkOut || checkOutDate) && elapsed === undefined);
-  const invalidBreak = (unpaidBreakMinutes ?? 0) > (elapsed ?? 0);
   const employee = options.employees.find(item => item.id === employeeId);
   const project = options.projects.find(item => item.id === employee?.projectId);
   const projectId = existing?.input.projectId ?? project?.id;
-  const [clockState, setClockState] = useState<{ employeeId: string; state?: AttendanceClockStatus; message?: string; error?: string }>();
-  const [clockBusy, setClockBusy] = useState(false);
+  const [clockState, setClockState] = useState<{ key: string; snapshot?: AttendanceClockStatus; error?: string }>();
   const clockSelection = !existing && projectId ? employeeId : '';
-  const currentClock = clockState?.employeeId === clockSelection ? clockState : undefined;
+  const lookupKey = clockSelection + ':' + date;
+  const currentClock = clockState?.key === lookupKey ? clockState : undefined;
+  const snapshot = currentClock?.snapshot;
+  const recorded = snapshot?.record;
+  const sourceTimes = recorded?.input ?? existing?.input;
+  const displayTimes = { date, ...times, officeWindow: sourceTimes?.officeWindow, checkInDate: sourceTimes?.checkInDate };
+  const elapsed = attendanceElapsedMinutes(displayTimes);
+  const invalidTimes = Boolean((checkOut || checkOutDate) && elapsed === undefined);
+  const invalidBreak = (unpaidBreakMinutes ?? 0) > (elapsed ?? 0);
+  const checking = Boolean(clock && clockSelection && date && !currentClock);
+  const locked = Boolean(recorded || checking || currentClock?.error && !snapshot);
+
   useEffect(() => {
-    if (!clock || !clockSelection) return;
+    if (!clock || !clockSelection || !date) return;
     let active = true;
-    void clock.load(clockSelection).then(state => {
-      if (active) setClockState({ employeeId: clockSelection, state });
+    void clock.load(clockSelection, date).then(snapshot => {
+      if (!active) return;
+      setClockState({ key: lookupKey, snapshot });
+      const input = snapshot.record?.input;
+      setCheckIn(input?.checkIn ?? '');
+      setCheckOut(input?.checkOut ?? '');
+      setCheckOutDate(input?.checkOutDate ?? '');
+      setBreakValue(input?.unpaidBreakMinutes?.toString() ?? '');
+      setAttendance(input?.attendance ?? 'Present');
     }).catch((error: Error) => {
-      if (active) setClockState({ employeeId: clockSelection, error: error.message });
+      if (active) setClockState({ key: lookupKey, error: error.message });
     });
     return () => { active = false; };
-  }, [clock, clockSelection]);
+  }, [clock, clockSelection, date, lookupKey]);
 
-  async function punch(action: 'check-in' | 'check-out') {
-    if (!clock || !clockSelection) return;
-    setClockBusy(true);
-    try {
-      const record = await clock.punch(clockSelection, action);
-      setClockState({ employeeId: clockSelection, state: record.attendanceClockOpen ? 'open' : 'recorded', message: action === 'check-in'
-        ? `Checked in at ${record.input.checkIn}.` : `Checked out at ${record.input.checkOut}. Hours worked: ${formatWorkedHours(record.input)}.` });
-    } catch (failure) {
-      const error = (failure as Error).message;
-      const state = await clock.load(clockSelection).catch(() => currentClock?.state);
-      setClockState({ employeeId: clockSelection, state, error });
-    } finally {
-      setClockBusy(false);
-    }
+  function changeSelection(nextEmployee: string, nextDate: string) {
+    setClockState(undefined);
+    setEmployee(nextEmployee);
+    setDate(nextDate);
+    setCheckIn('');
+    setCheckOut('');
+    setCheckOutDate('');
+    setBreakValue('');
+    setAttendance('Present');
+    setReason('');
   }
 
   return <form className="panel record-form experience-form attendance-form" onSubmit={event => {
     event.preventDefault();
-    if (!employeeId || !projectId || invalidTimes || invalidBreak || clockBusy) return;
+    if (!employeeId || !projectId || invalidTimes || invalidBreak || locked) return;
     const data = new FormData(event.currentTarget);
     if (directEdit && existing) {
-      onSave({ ...times, attendance: data.get('attendance'), updatedAt: existing.updatedAt });
+      onSave({ ...times, attendance, updatedAt: existing.updatedAt });
       return;
     }
     onSave({ employeeId, projectId, date,
-      ...times, attendance: data.get('attendance'), notes: data.get('notes') });
+      ...times, attendance, notes: data.get('notes') });
   }}>
-    <h2>{directEdit ? 'Edit Attendance' : existing ? 'Request Attendance Correction' : 'Record Attendance'}</h2>
+    <h2>{directEdit ? 'Edit Attendance' : existing ? 'Request Attendance Correction' : 'Record an exception'}</h2>
     {existing ? <label>Employee<input readOnly value={existing.title}/></label> :
-      <label>Employee<select required value={employeeId} disabled={clockBusy} onChange={event => setEmployee(event.target.value)}>
-        <option value="" disabled>Select employee</option>
-        {options.employees.filter(item => options.projects.some(candidate => candidate.id === item.projectId)).map(item =>
-          <option key={item.id} value={item.id}>{item.label}</option>)}
-      </select></label>}
+      <EmployeeDropdown label="Employee" placeholder="Select employee" placeholderIcon={UserRound}
+        value={employeeId} onChange={id => changeSelection(id, date)}
+        options={options.employees.filter(item => options.projects.some(candidate => candidate.id === item.projectId))
+          .map(item => ({ value: item.id, label: item.label, icon: UserRound }))}/>}
     {(employee || existing) && <dl className="experience-summary">
       <div><dt>Project</dt><dd>{existing?.projectTitle ?? project?.label ?? '—'}</dd></div>
       <div><dt>Reporting Manager</dt><dd>{existing?.attendanceEmployee?.manager || employee?.manager || '—'}</dd></div>
     </dl>}
-    {!existing && clock && <div className="attendance-clock">
-      <div className="attendance-clock-buttons">
-        <button type="button" className="button primary" disabled={busy || clockBusy || currentClock?.state !== 'ready'}
-          onClick={() => void punch('check-in')}><LogIn size={16}/> Check In</button>
-        <button type="button" className="button" disabled={busy || clockBusy || currentClock?.state !== 'open'}
-          onClick={() => void punch('check-out')}><LogOut size={16}/> Check Out</button>
-      </div>
-      {currentClock?.error ? <p className="error" role="alert">{currentClock.error}</p> :
-        <p role="status">{currentClock?.message ?? (currentClock?.state === 'open' ? 'Checked in' : currentClock?.state === 'recorded' ? 'Attendance already recorded for today.' : '')}</p>}
+    {checking && <p role="status">Loading attendance…</p>}
+    {currentClock?.error && <p className="error" role="alert">{currentClock.error}</p>}
+    {recorded && <div className="attendance-existing-record">
+      <p role="status">{recorded.attendanceClockOpen ? 'This shift is still open. Recorded check-in is shown below.' : 'Recorded times are shown below.'}</p>
+      {clock && <button type="button" className="button" onClick={() => clock.open(recorded)}>View attendance record</button>}
     </div>}
-    {!existing && clock && <h3 className="attendance-manual-heading">Manual Attendance</h3>}
     <div className="experience-dates attendance-times">
       <label>Check-In Date<input name="date" type="date" required readOnly={Boolean(existing)} value={date}
-        onChange={event => setDate(event.target.value)}/></label>
-      <label>Check-In Time<input name="checkIn" type="time" value={checkIn} onChange={event => setCheckIn(event.target.value)}/></label>
-      <label>Check-Out Date<input name="checkOutDate" type="date" min={date} value={checkOutDate || (checkOut ? date : '')}
+        onChange={event => changeSelection(employeeId, event.target.value)}/></label>
+      <label>Check-In Time<input name="checkIn" type="time" readOnly={locked} value={checkIn} onChange={event => setCheckIn(event.target.value)}/></label>
+      <label>Check-Out Date<input name="checkOutDate" type="date" readOnly={locked} min={date} value={checkOutDate || (checkOut ? date : '')}
         onChange={event => setCheckOutDate(event.target.value)}/></label>
-      <label>Check-Out Time<input name="checkOut" type="time" value={checkOut} onChange={event => {
+      <label>Check-Out Time<input name="checkOut" type="time" readOnly={locked} value={checkOut} onChange={event => {
         setCheckOut(event.target.value);
         if (!event.target.value) setCheckOutDate('');
       }} aria-invalid={invalidTimes} aria-describedby={invalidTimes ? 'attendance-time-error' : undefined}/></label>
     </div>
-    {invalidTimes && <p id="attendance-time-error" className="error" role="alert">{attendanceTimeIssue}</p>}
+    {!recorded && invalidTimes && <p id="attendance-time-error" className="error" role="alert">{attendanceTimeIssue}</p>}
     <div className="attendance-work-summary">
       <label>Unpaid Break (Minutes)<input type="number" name="unpaidBreakMinutes" min="0" max={elapsed ?? 0}
-        step="1" placeholder="0" value={breakValue} onChange={event => setBreakValue(event.target.value)}
+        step="1" placeholder="0" readOnly={locked} value={breakValue} onChange={event => setBreakValue(event.target.value)}
         aria-invalid={invalidBreak} aria-describedby={invalidBreak ? 'attendance-break-error' : undefined}/></label>
       <div className="attendance-hours"><span id="attendance-hours-label">Hours Worked</span>
-        <output aria-labelledby="attendance-hours-label">{formatWorkedHours({ date, ...times })}</output></div>
+        <output aria-labelledby="attendance-hours-label">{formatWorkedHours(displayTimes)}</output></div>
     </div>
-    {invalidBreak && <p id="attendance-break-error" className="error" role="alert">{attendanceBreakIssue}</p>}
-    <label>Attendance Status<select name="attendance" defaultValue={existing?.input.attendance ?? 'Present'}>
-      {attendanceStatuses.map(status => <option key={status}>{status}</option>)}
-    </select></label>
-    {!directEdit && <label>{existing ? 'Reason for Correction' : 'Notes'}<input name="notes" maxLength={900}
-      required={Boolean(existing)} placeholder={existing ? 'Explain the correction' : 'Optional field location or remarks'}/></label>}
-    <button className="button primary experience-save" disabled={busy || clockBusy || !projectId || invalidTimes || invalidBreak}>
+    {!recorded && invalidBreak && <p id="attendance-break-error" className="error" role="alert">{attendanceBreakIssue}</p>}
+    <EmployeeDropdown label="Attendance Status" value={attendance} disabled={locked}
+      onChange={setAttendance} options={attendanceStatuses.map(status => ({ value: status, label: status }))}/>
+    {!directEdit && !recorded && <label>{existing ? 'Reason for Correction' : 'Reason for manual entry'}<input name="notes" maxLength={900}
+      value={reason} onChange={event => setReason(event.target.value)} required pattern={'.*\\S.*'} placeholder={existing ? 'Explain the correction' : 'Example: missed check-in'}/></label>}
+    {!recorded && <button className="button primary experience-save" disabled={busy || locked || !projectId || invalidTimes || invalidBreak}>
       <Plus size={17}/>{directEdit ? 'Save Attendance' : existing ? 'Request Correction' : 'Log Attendance'}
-    </button>
-    {existing && <button className="button" type="button" disabled={busy} onClick={onCancel}>Cancel</button>}
+    </button>}
+    <button className="button" type="button" disabled={busy} onClick={onCancel}>Cancel</button>
   </form>;
 }
 
@@ -351,10 +373,10 @@ function PerformanceForm({ existing, options, busy, onSave, onCancel, loadBenchm
     onSave({ employeeId, projectId: project.id, period: data.get('period'), target: Number(target), completed: Number(completed), notes: data.get('notes') });
   }}>
     <h2>{existing ? `Edit Performance · ${existing.title}` : 'Log Performance Review'}</h2>
-    {existing ? <label>Employee<input readOnly value={existing.title}/></label> : <label>Employee<select required value={employeeId} onChange={event => { resetFields(); setEmployee(event.target.value); }}>
+    {existing ? <label>Employee<input readOnly value={existing.title}/></label> : <div className="portal-select-field"><span>Employee</span><PortalSelect label="Employee" required value={employeeId} onChange={value => { resetFields(); setEmployee(value); }}>
       <option value="" disabled>Select employee</option>
       {employees.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-    </select></label>}
+    </PortalSelect></div>}
     <dl className="experience-summary">
       <div><dt>Project</dt><dd>{existing?.projectTitle ?? project?.label ?? '—'}</dd></div>
       <div><dt>Manager</dt><dd>{employee?.manager ?? '—'}</dd></div>
@@ -391,31 +413,26 @@ function StandardForm({ module, existing, options = noChoices, busy, onSave, onC
     if (correcting && ['employeeId', 'projectId', 'date'].includes(field.key)) return null;
     const initial = initialField(field, values);
     if (field.key === 'presentHalfDays' && attendanceSource === 'approved') return null;
-    if (field.key === 'attendanceSource') return <select name={field.key} value={attendanceSource} onChange={event => setAttendanceSource(event.target.value)}>
+    if (field.key === 'attendanceSource') return <PortalSelect label={field.label} name={field.key} value={attendanceSource} onChange={value => setAttendanceSource(value)}>
       <option value="manual">Enter days present manually</option><option value="approved">Use approved attendance</option>
-    </select>;
+    </PortalSelect>;
     if (field.type === 'notes') return <textarea name={field.key} defaultValue={correcting ? '' : initial} rows={3} maxLength={900} required={!field.optional || correcting}/>;
     if (existing && field.type === 'employee') return <><input type="hidden" name={field.key} value={employeeId}/><span>{existing.title}</span></>;
     if (existing && module === 'payslips' && field.key === 'period') return <><input type="hidden" name={field.key} value={initial}/><span>{initial}</span></>;
-    if (field.type === 'employee') return <>
-      <input type="hidden" name={field.key} value={employeeId} required/>
-      <span className="search search-picker"><Search aria-hidden="true"/><input list="employee-choices" aria-label="Search employee by name or code" placeholder="Type a name or code" autoComplete="off" required={!employeeId}
-        defaultValue={options.employees.find(item => item.id === employeeId)?.label ?? ''}
-        onChange={event => setEmployee(options.employees.find(item => item.label === event.target.value)?.id ?? '')}/></span>
-      <datalist id="employee-choices">{options.employees.map(item => <option key={item.id} value={item.label}/>)}</datalist>
-    </>;
+    if (field.type === 'employee') return <ModuleEmployeeSuggestions
+      field={field.key} employeeId={employeeId} employees={options.employees} onChange={setEmployee}/>;
     if (field.type === 'project') {
       const employee = options.employees.find(item => item.id === employeeId);
       const choices = options.projects.filter(item => {
         return !['attendance', 'performance'].includes(module) || !employee || item.id === employee.projectId;
       });
-      return <select key={role + employeeId} name={field.key} required defaultValue={initial || (choices.length === 1 ? choices[0].id : '')}>
+      return <PortalSelect label={field.label} key={role + employeeId} name={field.key} required defaultValue={initial || (choices.length === 1 ? choices[0].id : '')}>
         <option value="">Select project</option>{choices.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-      </select>;
+      </PortalSelect>;
     }
-    if (field.choices) return <select name={field.key} defaultValue={initial} onChange={field.key === 'position' ? event => setRole(event.target.value) : undefined}>
+    if (field.choices) return <PortalSelect label={field.label} name={field.key} defaultValue={initial} onChange={field.key === 'position' ? value => setRole(value) : undefined}>
       {field.choices.map(choice => <option key={choice}>{choice}</option>)}
-    </select>;
+    </PortalSelect>;
     const numeric = ['number', 'money', 'percent'].includes(field.type ?? '');
     return <input name={field.key} defaultValue={initial} required={!field.optional} type={numeric ? 'number' : field.key === 'email' ? 'email' : field.type ?? 'text'}
       maxLength={numeric ? undefined : field.key === 'email' ? 250 : 120} min={field.min} max={field.max ?? (numeric ? 1_000_000 : undefined)}
@@ -427,9 +444,13 @@ function StandardForm({ module, existing, options = noChoices, busy, onSave, onC
     {correcting && <p>{existing?.title} · {String(values?.date)}</p>}
     <div className="form-grid">{config.fields.map(field => {
       const control = renderField(field);
-      return control && <label key={field.key} style={field.roles && !field.roles.includes(role) ? { display: 'none' } : undefined}>
-        {correcting && field.key === 'notes' ? 'Correction reason' : field.label}{control}
-      </label>;
+      if (!control) return null;
+      const custom = field.type === 'employee' || field.type === 'project' || field.key === 'attendanceSource' || Boolean(field.choices);
+      const FieldContainer = custom ? 'div' : 'label';
+      return <FieldContainer key={field.key} className={custom ? 'portal-select-field' : undefined}
+        style={field.roles && !field.roles.includes(role) ? { display: 'none' } : undefined}>
+        <span>{correcting && field.key === 'notes' ? 'Correction reason' : field.label}</span>{control}
+      </FieldContainer>;
     })}</div>
     {module === 'payslips' && attendanceSource === 'approved' && <p className="form-hint">Approved Present and Late count as one day. Half Day counts as half a day. Absent and Leave contribute no days present.</p>}
     {(module === 'payslips' || module === 'agreements' || module === 'experience') && <p className="form-hint">You can preview this document before submitting it for approval.</p>}

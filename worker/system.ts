@@ -49,6 +49,11 @@ export async function system(request: Request, env: Env, staff: Staff, operation
       ...(cursor ? {} : { summary: { ...(await db.auditSummary()), keepDays } }) });
   }
   if (operation === 'backup' && request.method === 'GET') {
+    if (!url.searchParams.has('collection')) {
+      const collections = await db.backupSnapshot(backupCollections);
+      if (!collections) throw new HttpError(413, 'This database exceeds the dashboard backup limit. Use the D1 export procedure in the runbook.');
+      return json({ app: 'ah-dashboard', format: 2, exportedAt: new Date().toISOString(), collections });
+    }
     // Raw records, 200 at a time. The browser stitches the pages into one file, so the heavy work happens there.
     const collection = z.enum(backupCollections).parse(url.searchParams.get('collection'));
     const cursor = url.searchParams.get('cursor');

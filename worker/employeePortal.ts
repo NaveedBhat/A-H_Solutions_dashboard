@@ -1,7 +1,8 @@
 import { submitProfileCorrection } from './profileCorrections';
-import { employeeLeave } from './employeeLeave';
+import { attendanceCalendar, calendarSettingWrite } from './attendanceCalendar';
+import { employeeLeave, readLeavePolicy } from './employeeLeave';
 import { nextOfficeCheckIn, upcomingOfficeWindow } from '../shared/officeClock';
-import { attendanceElapsedMinutes, attendanceWorkLocations, type ModuleRecord } from '../shared/modules';
+import { attendanceWorkedMinutes, attendanceWorkLocations, type ModuleRecord } from '../shared/modules';
 import { defaultEmployeeBreakPolicy, employeeMealDurations, employeePresenceDurations, type EmployeeBreakPolicy, type EmployeeAttendance, type EmployeeAttendanceDay, type EmployeePresence, type OfficeHours } from '../shared/employeePortal';
 import { recordAttendanceClock } from './modules';
 import { heldSections } from './features';
@@ -39,6 +40,7 @@ export async function employeeSettingsApi(request: Request, env: Env, staff: Sta
     THEN 1 ELSE json('write-conflict') END`, staff.uid);
   await db.commit([
     { collection: 'portalMeta', id, updateTime: stored?.updateTime, data: value },
+    ...(isOfficeHours ? [await calendarSettingWrite(db, id, (stored?.data as OfficeHours | undefined) ?? null, value as OfficeHours)] : []),
     audit(staff, 'set-' + setting, id),
   ], guard);
   return json(value);
@@ -237,15 +239,20 @@ export async function employeePortal(request: Request, env: Env, url: URL) {
   const days = (rows.results ?? []).map(row => JSON.parse(row.snapshot) as ModuleRecord<'attendance'>)
     .filter(record => !record.localReference && record.input.employeeId === employee.data.id)
     .map((record): EmployeeAttendanceDay => {
-      const elapsed = attendanceElapsedMinutes(record.input);
+      const minutes = attendanceWorkedMinutes(record.input);
       return {
         date: record.input.date, status: record.input.attendance, checkIn: record.input.checkIn,
         checkInDate: record.input.checkInDate, officeWindow: record.input.officeWindow, checkOut: record.input.checkOut,
         checkOutDate: record.input.checkOutDate, workLocation: record.input.workLocation, unpaidBreakMinutes: record.input.unpaidBreakMinutes, open: Boolean(record.attendanceClockOpen),
-        minutes: elapsed === undefined ? undefined : Math.max(0, elapsed - (record.input.unpaidBreakMinutes ?? 0)),
+        minutes,
         review: record.state === 'accepted' ? 'Approved' : record.state === 'correction' ? 'Correction requested' : 'Pending review',
       };
     });
-  return json({ today, serverTime, month, officeHours, checkInLock, checkInOpensAt, checkInClosesAt: window?.endsAt, assigned: Boolean(employee.data.projectId && employee.data.status === 'Active'),
+  const [year, monthNumber] = month.split('-').map(Number);
+  const dates = Array.from({ length: new Date(Date.UTC(year, monthNumber, 0)).getUTCDate() },
+    (_, index) => month + '-' + String(index + 1).padStart(2, '0'));
+  const policy = await readLeavePolicy(db);
+  const calendar = await attendanceCalendar(db, dates, officeHours, policy.holidays);
+  return json({ today, serverTime, month, officeHours, calendar, checkInLock, checkInOpensAt, checkInClosesAt: window?.endsAt, assigned: Boolean(employee.data.projectId && employee.data.status === 'Active'),
     days: days.filter(day => day.date.startsWith(month)), current: days.find(day => day.open) ?? days.find(day => day.date === today) });
 }

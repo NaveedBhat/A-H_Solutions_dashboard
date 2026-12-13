@@ -1,3 +1,4 @@
+import { PortalSelect } from './PortalSelect';
 import { FileText, X } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { businessDate, compensationSummary, employeeSchema, formatMoney, type Employee } from '../shared/domain';
@@ -92,18 +93,16 @@ export function EmployeeForm({ employee, onSave, onCancel, canDraftOffer, projec
           <label htmlFor="onboarding-project">Assign project</label>
           {addProjectHref && <a className="table-link" href={addProjectHref}>+ Add Project</a>}
         </div>
-        <select id="onboarding-project" value={selectedProjectId ?? ''} onChange={event => onProjectChange?.(event.target.value)}>
+        <PortalSelect label="Assigned project" id="onboarding-project" value={selectedProjectId ?? ''} onChange={value => onProjectChange?.(value)}>
           <option value="">Unassigned</option>
           {projects.map(project => <option key={project.id} value={project.id}>{project.label}</option>)}
-        </select>
+        </PortalSelect>
       </div>}
-      <label>Employment status<select name="status" defaultValue={employee?.status ?? 'Active'}>{employeeSchema.shape.status.options.map(status => <option key={status}>{status}</option>)}</select></label>
-      <label>Compensation model
-        <select value={model} onChange={event => setModel(event.target.value)}>
+      <div className="portal-select-field"><span>Employment status</span><PortalSelect label="Employment status" name="status" defaultValue={employee?.status ?? 'Active'}>{employeeSchema.shape.status.options.map(status => <option key={status}>{status}</option>)}</PortalSelect></div>
+      <div className="portal-select-field"><span>Compensation model</span><PortalSelect label="Compensation model" value={model} onChange={value => setModel(value)}>
           <option value="fixed">On-Roll (Fixed Salary)</option>
           <option value="target">Target-Based</option>
-        </select>
-      </label>
+        </PortalSelect></div>
     </div>
     <section className="employee-compensation" aria-labelledby="employee-compensation-title">
       <header className="employee-compensation-header">

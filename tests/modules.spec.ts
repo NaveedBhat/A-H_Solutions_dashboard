@@ -169,17 +169,18 @@ test('nine registers save records, enforce project scope and retrieve issued PDF
   await page.getByLabel('Position / Designation').fill('Operations Lead');
   await page.getByRole('button', { name: 'Save employee', exact: true }).click();
   await expect(page.locator('.employee-profile-card header')).toContainText('Operations Lead');
-  await page.getByText('History & Issued Documents', { exact: true }).click();
+  await page.getByText('History & issued documents', { exact: true }).click();
   await page.getByText('Employment and compensation history', { exact: true }).click();
   await expect(page.getByText('Role from Senior Operations Associate to Operations Lead', { exact: true })).toBeVisible();
 
   await page.getByRole('link', { name: 'Overview', exact: true }).click();
   // The overview lists only queues with something waiting; open the empty correction queue directly.
   await page.evaluate(() => { window.location.hash = '#attendance?states=correction'; });
-  await expect(page.getByText('Showing records awaiting action', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Needs review', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('[data-record-id="' + attendance.id + '"]')).toHaveCount(0);
-  await page.getByRole('link', { name: 'View all records', exact: true }).click();
-  await page.getByLabel('Filter date', { exact: true }).fill(period + '-13');
+  await page.getByRole('button', { name: 'All records', exact: true }).click();
+  await page.getByLabel('From', { exact: true }).fill(period + '-13');
+  await page.getByLabel('To', { exact: true }).fill(period + '-13');
   await expect(page.locator('[data-record-id="' + attendance.id + '"]')).toBeVisible();
 
   const oversight = await request.get('/api/oversight', { headers: admin });
@@ -193,5 +194,79 @@ test('nine registers save records, enforce project scope and retrieve issued PDF
     await expect(page.locator('main h1:visible, main h2:visible').first()).toBeVisible();
     const headingLink = page.locator(`aside a[href="#${module}"]`);
     await expect(headingLink).toHaveAttribute('aria-current', 'page');
+  }
+});
+
+test('monthly CSV and employee attendance agree after an office-hours change', async ({ request, page }) => {
+  const admin = await login(request, 'admin@example.test');
+  const code = 'CAL-' + randomUUID().slice(0, 8).toUpperCase();
+  const email = code.toLowerCase() + '@example.test';
+  const employeeResponse = await request.post('/api/employees', { headers: admin, data: {
+    code, email, name: 'Calendar ' + code, title: 'Associate', department: 'Operations',
+    manager: 'Manager', location: 'Srinagar', project: 'Unassigned', joiningDate: '2026-11-01',
+    status: 'Active', compensation: { model: 'fixed', base: 100000, housing: 0, allowances: 0 },
+  } });
+  expect(employeeResponse.status(), await employeeResponse.text()).toBe(201);
+  const { id } = await employeeResponse.json();
+  const invitation = await request.post('/api/employee-access/' + id, { headers: admin, data: { action: 'invite' } });
+  expect(invitation.status(), await invitation.text()).toBe(201);
+  const { invitationCode } = await invitation.json();
+  const activation = await request.post(authUrl('resetPassword'), { data: { oobCode: invitationCode, newPassword: samplePassword } });
+  expect(activation.ok(), await activation.text()).toBe(true);
+  const employee = await login(request, email);
+  const month = '2026-11';
+  const saved = await request.get('/api/office-hours', { headers: admin });
+  expect(saved.ok()).toBe(true);
+  const original = await saved.json();
+  const { monthlyTeamStatuses, reportDayStatus } = await import('../shared/employeeLeave');
+
+  async function readReports() {
+    const [teamResponse, employeeResponse] = await Promise.all([
+      request.get('/api/modules/attendance/monthly?month=' + month, { headers: admin }),
+      request.get('/api/employee-portal/attendance?month=' + month, { headers: employee }),
+    ]);
+    expect(teamResponse.ok(), await teamResponse.text()).toBe(true);
+    expect(employeeResponse.ok(), await employeeResponse.text()).toBe(true);
+    const team = (await teamResponse.json()).employees.find((row: { id: string }) => row.id === id);
+    const personal = await employeeResponse.json() as import('../shared/employeePortal').EmployeeAttendance;
+    expect(Object.keys(personal.calendar ?? {})).toHaveLength(30);
+    const counts = Object.fromEntries(monthlyTeamStatuses.map(status => [status, 0]));
+    for (const [date, calendarDay] of Object.entries(personal.calendar ?? {})) {
+      const status = reportDayStatus({ date, calendarDay, today: personal.today, joiningDate: '2026-11-01', holidays: [] });
+      if (status in counts) counts[status]++;
+    }
+    expect(team.counts).toEqual(counts);
+    return { team, calendar: personal.calendar };
+  }
+
+  try {
+    const before = await readReports();
+    const change = await request.post('/api/office-hours', { headers: admin, data: {
+      start: '10:15', end: '18:15', weekdays: [0, 6],
+    } });
+    expect(change.ok(), await change.text()).toBe(true);
+    expect(await readReports()).toEqual(before);
+
+    await page.goto('/#attendance');
+    await page.getByLabel('Work email').fill('admin@example.test');
+    await page.getByLabel('Password', { exact: true }).fill(samplePassword);
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await page.getByRole('button', { name: 'Monthly report', exact: true }).click();
+    await page.getByLabel('Report month').fill(month);
+    await page.getByRole('searchbox', { name: 'Employee or project' }).fill(code);
+    await expect(page.getByText('Calendar ' + code, { exact: true })).toBeVisible();
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Download CSV', exact: true }).click();
+    const csv = await download;
+    expect(csv.suggestedFilename()).toBe('AH-monthly-attendance-' + month + '.csv');
+    const { readFileSync } = await import('node:fs');
+    const { csvText } = await import('../src/csvFormat');
+    expect(readFileSync((await csv.path())!, 'utf8')).toBe(csvText([
+      ['Month', 'Employee ID', 'Employee', 'Project', ...monthlyTeamStatuses, 'Worked hours'],
+      [month, code, 'Calendar ' + code, before.team.project,
+        ...monthlyTeamStatuses.map(status => before.team.counts[status]), before.team.workedMinutes / 60],
+    ]));
+  } finally {
+    if (original) expect((await request.post('/api/office-hours', { headers: admin, data: original })).ok()).toBe(true);
   }
 });

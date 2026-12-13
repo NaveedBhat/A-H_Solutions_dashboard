@@ -22,7 +22,8 @@
       "vars": {
         "FIREBASE_PROJECT_ID": "demo-ah-portal",
         "FIREBASE_AUTH_EMULATOR": "http://127.0.0.1:9191",
-        "LOCAL_DEMO": "true"
+        "LOCAL_DEMO": "true",
+        "DIRECTOR_SIGNATURE_KEY": "private/signatures/local-test.png"
       },
       "r2_buckets": [
         { "binding": "DOCUMENTS", "bucket_name": "ah-dashboard-local" },

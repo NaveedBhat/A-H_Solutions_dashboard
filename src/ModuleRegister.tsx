@@ -1,9 +1,13 @@
+import { formatEmployeeTime } from './employeeTime';
+import { PortalSelect } from './PortalSelect';
+import { AdminAttendanceMonthly } from './AdminAttendanceMonthly';
+import { AdminAttendanceToday } from './AdminAttendanceToday';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Archive, ArrowUpRight, CalendarCheck, CircleCheck, Download, FilePenLine, FileText, History, Plus, Pencil, Search, Trash2, X } from 'lucide-react';
 import type { User } from 'firebase/auth';
-import { documentStatus, formatMoney, type OfferAction, type Staff } from '../shared/domain';
+import { businessDate, documentStatus, formatMoney, type OfferAction, type Staff } from '../shared/domain';
 import type { AgreementEmployee } from './AgreementForm';
-import { governmentAgreementRole, agreementRoles, formatWorkedHours, canCreateModule, canReadModule, isDocumentModule, isFieldLeader, type DesignationTemplate, type ModuleKey, type ModuleRecord } from '../shared/modules';
+import { governmentAgreementRole, agreementRoles, attendanceStatuses, attendanceWorkLocations, formatWorkedHours, canCreateModule, canReadModule, isDocumentModule, isFieldLeader, type DesignationTemplate, type ModuleKey, type ModuleRecord } from '../shared/modules';
 import { useSearch } from './useSearch';
 import { Empty, SkeletonTable } from './ui';
 import { api, type PageResult } from './client';
@@ -36,7 +40,7 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
   const attendance = module === 'attendance';
   const performance = module === 'performance';
   const certificateRegister = experience || payslips;
-  const showExperienceForm = (certificateRegister || performance || credentials || (attendance && !queue)) && canCreateModule(module, staff.role);
+  const showExperienceForm = (certificateRegister || performance || credentials) && canCreateModule(module, staff.role);
   const registry = useRef<HTMLElement>(null);
   const allowed = canReadModule(module, staff.role, staff.uid);
   const [data, setData] = useState<PageResult<ModuleRecord>>(emptyPage);
@@ -50,17 +54,27 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
   const [notice, setNotice] = useState('');
   const [search, setSearch] = useState('');
   const [accountStatus, setAccountStatus] = useState('active');
+  const [attendanceView, setAttendanceView] = useState<'today' | 'review' | 'all' | 'monthly'>(queue ? 'review' : 'today');
+  const monthlyAttendance = attendance && attendanceView === 'monthly' && staff.role === 'admin';
+  const [attendanceReview, setAttendanceReview] = useState(queue === 'correction' || queue === 'submitted' ? queue : '');
+  const today = businessDate();
   const [filters, setFilters] = useState(governmentOnly ? 'position=' + encodeURIComponent(governmentAgreementRole) : '');
   const [assignmentRefresh, setAssignmentRefresh] = useState(0);
   const [milestoneRefresh, setMilestoneRefresh] = useState(0);
   const loadBenchmark = useCallback((employeeId: string, period: string) =>
     api<{ target: number; completed: number; notes: string } | null>(user, '/modules/performance/benchmark?' + new URLSearchParams({ employee: employeeId, period })), [user]);
   const path = '/modules/' + module;
-  const selectedStates = credentials ? accountStatus : queue;
+  const selectedStates = credentials ? accountStatus : attendance ? (attendanceView === 'review' ? attendanceReview || 'submitted,correction' : attendanceReview) : queue;
   const states = selectedStates ? 'states=' + encodeURIComponent(selectedStates) : '';
   const agreementPath = governmentOnly ? '#government' : '#agreements';
   const agreementView = agreementRegistry ? 'view=' + (agreementHistory ? 'voided' : 'current') : '';
-  const searchParams = [filters, states, agreementView].filter(Boolean).join('&');
+  const scopedFilters = new URLSearchParams(filters);
+  if (attendance && attendanceView === 'today') {
+    scopedFilters.set('from', today);
+    scopedFilters.set('to', today);
+  }
+  if (attendance && attendanceView === 'review') scopedFilters.set('review', 'closed');
+  const searchParams = [scopedFilters.toString(), states, agreementView].filter(Boolean).join('&');
   const listPath = searchParams ? path + '?' + searchParams : path;
   const filterable = ['attendance', 'reports'].includes(module);
   const [searchRevision, setSearchRevision] = useState(0);
@@ -75,7 +89,7 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
   }, [allowed, filterable, projects, showExperienceForm, governmentOnly, path, user, staff]);
 
   useEffect(() => {
-    if (!allowed) return;
+    if (!allowed || monthlyAttendance) return;
     let current = true;
     setLoading(true); setError('');
     void api<PageResult<ModuleRecord>>(user, listPath).then(result => {
@@ -83,7 +97,7 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
     }).catch(failure => { if (current) setError(failure.message); })
       .finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
-  }, [allowed, listPath, user]);
+  }, [allowed, listPath, monthlyAttendance, user]);
 
   async function mutate(action: () => Promise<void>) {
     setBusy(true); setError(''); setNotice('');
@@ -99,20 +113,13 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
         : [record, ...previous.items],
     }));
     setSelected(record);
+    if (attendance) setSearchRevision(value => value + 1);
     if (performance || attendance) setRemovedRecords(previous => new Set([...previous].filter(id => id !== record.id)));
   }
 
   const attendanceClock = useMemo(() => ({
-    load: (employeeId: string) => api<AttendanceClockStatus>(user, '/modules/attendance/clock?' + new URLSearchParams({ employee: employeeId })),
-    punch: async (employeeId: string, action: 'check-in' | 'check-out') => {
-      const record = await api<ModuleRecord<'attendance'>>(user, '/modules/attendance/clock', { employeeId, action });
-      setData(previous => ({
-        ...previous, items: [record, ...previous.items.filter(item => item.id !== record.id)],
-      }));
-      setRemovedRecords(previous => new Set([...previous].filter(id => id !== record.id)));
-      setSelected(null);
-      return record;
-    },
+    load: (employeeId: string, date: string) => api<AttendanceClockStatus>(user, '/modules/attendance/clock?' + new URLSearchParams({ employee: employeeId, date })),
+    open: (record: ModuleRecord<'attendance'>) => { setForm(null); setSelected(record); },
   }), [user]);
 
   function startForm(mode: 'create' | 'edit', record?: ModuleRecord) {
@@ -139,6 +146,7 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
     setRemovedRecords(previous => new Set([...previous, target.id]));
     setData(previous => ({ ...previous, items: previous.items.filter(item => item.id !== target.id) }));
     if (selected?.id === target.id) { setSelected(null); setForm(null); }
+    if (attendance) setSearchRevision(value => value + 1);
     setNotice(target.discardDraft ? 'Draft discarded permanently.' : 'Deleted permanently.');
   });
   const askDelete = (record: ModuleRecord) => del.ask({ type: module, id: record.id, name: record.title });
@@ -298,9 +306,9 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
     });
   }
 
-  const activeFilters = new URLSearchParams(filters);
+  const activeFilters = scopedFilters;
   const text = search.trim().toLowerCase();
-  const matchesText = (record: ModuleRecord) => [record.title, moduleStateLabels[record.state], ...config.columns.map(column => recordValue(record, column.key)),
+  const matchesText = (record: ModuleRecord) => [record.title, record.attendanceEmployee?.code, moduleStateLabels[record.state], ...config.columns.map(column => recordValue(record, column.key)),
     agreementRegistry ? (record as ModuleRecord<'agreements'>).input.particulars?.address : undefined]
     .join(' ').toLowerCase().includes(text);
   // The whole register is searched on the server; rows already on screen are also matched by status and column text.
@@ -313,19 +321,43 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
       && (!activeFilters.has('from') || date >= activeFilters.get('from')!)
       && (!activeFilters.has('to') || date <= activeFilters.get('to')!)
       && (!activeFilters.has('position') || (record as ModuleRecord<'agreements'>).input.position === activeFilters.get('position'))
+      && (!attendance || ((!activeFilters.has('attendance') || (record as ModuleRecord<'attendance'>).input.attendance === activeFilters.get('attendance'))
+        && (!activeFilters.has('workLocation') || (record as ModuleRecord<'attendance'>).input.workLocation === activeFilters.get('workLocation'))
+        && (attendanceView !== 'review' || !record.attendanceClockOpen)))
       && (!selectedStates || selectedStates.split(',').includes(record.state));
   });
+
+  function changeAttendanceFilter(key: string, value: string) {
+    const next = new URLSearchParams(filters);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    setFilters(next.toString());
+  }
 
   if (!allowed) return <p className="error" role="status">Your role cannot access this register.</p>;
 
   return <>
-    <div className={agreementRegistry || certificateRegister || performance || attendance || credentials ? "module-intro employee-intro agreement-intro" : "module-intro"}><div>{agreementRegistry && <h1>{governmentOnly ? 'Government Projects Agreements' : 'Agreements'}</h1>}{experience && <h1>Experience &amp; Relieving Letters</h1>}{credentials && <h1>Team Leader (TL) &amp; ASM Dashboard Credentials</h1>}{attendance && <h1 className="attendance-heading"><CalendarCheck size={21}/> Daily Attendance</h1>}{performance && <h1>Performance Tracking &amp; Targets</h1>}{payslips && <h1>Payroll &amp; Monthly Payslips</h1>}{projects && <h1 className="project-heading">Company Projects &amp; Campaigns</h1>}<p>{governmentOnly ? 'Executive agreements with fixed 35% net profit share and no probation.' : performance ? 'Monitor monthly target achievement against the 80% threshold by employee, project, and reporting manager.' : config.description}</p></div><div className="actions">
+    <div className={agreementRegistry || certificateRegister || performance || attendance || credentials ? "module-intro employee-intro agreement-intro" : "module-intro"}><div>{agreementRegistry && <h1>{governmentOnly ? 'Government Projects Agreements' : 'Agreements'}</h1>}{experience && <h1>Experience &amp; Relieving Letters</h1>}{credentials && <h1>Team Leader (TL) &amp; ASM Dashboard Credentials</h1>}{attendance && <h1 className="attendance-heading"><CalendarCheck size={21} aria-hidden="true"/> Daily Attendance</h1>}{performance && <h1>Performance Tracking &amp; Targets</h1>}{payslips && <h1>Payroll &amp; Monthly Payslips</h1>}{projects && <h1 className="project-heading">Company Projects &amp; Campaigns</h1>}<p>{governmentOnly ? 'Executive agreements with fixed 35% net profit share and no probation.' : performance ? 'Monitor monthly target achievement against the 80% threshold by employee, project, and reporting manager.' : config.description}</p></div><div className="actions">
       {governmentOnly && <span className="status">{data.items.length}{data.next ? ' +' : ''} saved</span>}
       {governmentOnly && <a className="button" href="#government?records=1">Project records &amp; milestones</a>}
       {agreementRegistry && staff.role === 'admin' && <a className="button" href="#templates?doc=agreement"><FilePenLine size={17}/> Edit template wording</a>}
-      <ReportButton user={user} report={governmentOnly ? 'government-agreements' : (module as ReportKey)}/>
+      {!monthlyAttendance && <ReportButton user={user} report={governmentOnly ? 'government-agreements' : (module as ReportKey)}/>}
       {!governmentOnly && !certificateRegister && !performance && !attendance && !credentials && canCreateModule(module, staff.role) && <button className="button primary" disabled={busy} onClick={() => startForm('create')}><Plus size={17}/>{config.create}</button>}
+      {attendance && !monthlyAttendance && canCreateModule(module, staff.role) && <button className="button primary" disabled={busy} onClick={() => startForm('create')}><Plus size={16}/> Record an exception</button>}
     </div></div>
+    {attendance && <nav className="admin-attendance-views" aria-label="Attendance views">
+      {(['today', 'review', 'all', ...(staff.role === 'admin' ? ['monthly'] as const : [])] as const).map(view => <button className="button" type="button" key={view}
+        aria-pressed={attendanceView === view} onClick={() => {
+          setAttendanceView(view);
+          setAttendanceReview('');
+          setFilters('');
+          setSearch('');
+          setSelected(null);
+          setForm(null);
+        }}>{view === 'today' ? 'Today' : view === 'review' ? 'Needs review' : view === 'monthly' ? 'Monthly report' : 'All records'}</button>)}
+    </nav>}
+    {attendance && attendanceView === 'today' && staff.role === 'admin' && <AdminAttendanceToday user={user} revision={searchRevision}/>}
+    {monthlyAttendance ? <AdminAttendanceMonthly user={user} revision={searchRevision}/> : <>
     {module === 'payslips' && <PayrollRun user={user} admin={staff.role === 'admin'} refresh={data}/>}
     {error && <p className="error" role="alert">{error}</p>}
     {notice && <p className="module-notice" role="status">{notice}</p>}
@@ -361,7 +393,7 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
         {selected.correction && <p className="detail-alert">Requested attendance: <strong>{selected.correction.input.attendance}{selected.correction.input.checkIn ? ' at ' + selected.correction.input.checkIn : ''}{selected.correction.input.checkOut ? ' → ' + (selected.correction.input.checkOutDate ? selected.correction.input.checkOutDate + ' ' : '') + selected.correction.input.checkOut : ''}{selected.correction.input.unpaidBreakMinutes ? ' · ' + selected.correction.input.unpaidBreakMinutes + ' min unpaid break' : ''}</strong> · {selected.correction.input.notes}</p>}
         {(['projects', 'government'].includes(module) && staff.role === 'admin') && <form onSubmit={assign} className="record-actions">
           <button type="button" className="button" disabled={busy} onClick={() => startForm('edit', selected)}>Edit project</button>
-          <label>Assign employee<select name="employeeId" required defaultValue=""><option value="">Choose employee</option>{options.employees.map(item => <option value={item.id} key={item.id}>{item.label}</option>)}</select></label>
+          <div className="portal-select-field"><span>Assign employee</span><PortalSelect label="Assign employee" name="employeeId" required defaultValue=""><option value="">Choose employee</option>{options.employees.map(item => <option value={item.id} key={item.id}>{item.label}</option>)}</PortalSelect></div>
           <button className="button primary" disabled={busy || !options.employees.length}>Assign to project</button>
         </form>}
         {module === 'credentials' && staff.role === 'admin' && <form className="record-actions" onSubmit={event => {
@@ -370,9 +402,9 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
           <button className={selected.state === 'active' ? 'button credentials-deactivate' : 'button'} type="button" disabled={busy} onClick={() => update(selected.state === 'active' ? 'deactivate' : 'restore')}>
             {selected.state === 'active' ? 'Deactivate portal access' : 'Restore portal access'}
           </button>
-          <label>Assigned project<select required name="projectId" key={selected.projectId} defaultValue={selected.projectId}>
+          <div className="portal-select-field"><span>Assigned project</span><PortalSelect label="Assigned project" required name="projectId" key={selected.projectId} defaultValue={selected.projectId}>
             <option value="">Select project</option>{options.projects.map(item => <option value={item.id} key={item.id}>{item.label}{item.territory ? ' · ' + item.territory : ''}</option>)}
-          </select></label>
+          </PortalSelect></div>
           <button className="button primary" disabled={busy || !options.projects.length}>Save assignment</button>
         </form>}
         {['attendance', 'performance', 'reports'].includes(module) && <div className="record-actions">
@@ -403,37 +435,54 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
         <h2 id="module-register-heading">{agreementRegistry ? (governmentOnly ? 'Government Projects Agreements Registry' : 'Saved Agreements Registry') : experience ? 'Issued Experience Certificates' : payslips ? 'Issued Payslips Ledger' : credentials ? 'Provisioned TL & ASM Accounts' : performance ? 'Performance Benchmarks' : attendance ? 'Attendance Log (' + filtered.length + (data.next ? '+' : '') + ')' : config.title + ' register'}</h2>
         {agreementRegistry && <p>{agreementHistory ? 'Cancelled agreements kept for reference' : governmentOnly ? 'Drafts and issued government agreements' : 'Drafts and issued agreements'}</p>}
       </div><div className={agreementRegistry ? "agreement-filters" : credentials ? "credentials-filters" : "actions"}>
-        {attendance ? <label className="attendance-filter">Filter date<input type="date" value={activeFilters.get('from') ?? ''}
-          onChange={event => {
-            const date = event.target.value;
-            setFilters(date ? new URLSearchParams({ from: date, to: date }).toString() : '');
-          }}/></label> : <label className="search"><Search size={17}/><input value={search} onChange={event => setSearch(event.target.value)}
-          aria-label={'Search ' + config.title.toLowerCase()} placeholder={agreementRegistry ? 'Search name, ID or address' : credentials ? 'Search name or email' : 'Search name, code or title'}/></label>}
-        {credentials && <select aria-label="Filter accounts by status" value={accountStatus}
-          onChange={event => setAccountStatus(event.target.value)}>
+        <label className="search"><Search size={17}/><input value={search} onChange={event => setSearch(event.target.value)}
+          aria-label={'Search ' + config.title.toLowerCase()} placeholder={attendance ? 'Search employee name or ID' : agreementRegistry ? 'Search name, ID or address' : credentials ? 'Search name or email' : 'Search name, code or title'}/></label>
+        {credentials && <PortalSelect label="Filter accounts by status" value={accountStatus}
+          onChange={value => setAccountStatus(value)}>
           <option value="active">Active</option><option value="inactive">Inactive</option><option value="">All statuses</option>
-        </select>}
-        {agreementRegistry && !governmentOnly && <select aria-label="Filter agreements by role" value={activeFilters.get('position') ?? ''} disabled={busy}
-          onChange={event => setFilters(event.target.value ? 'position=' + encodeURIComponent(event.target.value) : '')}>
+        </PortalSelect>}
+        {agreementRegistry && !governmentOnly && <PortalSelect label="Filter agreements by role" value={activeFilters.get('position') ?? ''} disabled={busy}
+          onChange={value => setFilters(value ? 'position=' + encodeURIComponent(value) : '')}>
           <option value="">All Roles</option>{agreementRoles.map(role => <option key={role}>{role}</option>)}
-        </select>}
+        </PortalSelect>}
       </div></header>
+      {attendance && <div className="admin-attendance-filters">
+        {attendanceView !== 'today' && <><label>From<input type="date" value={activeFilters.get('from') ?? ''} max={activeFilters.get('to') ?? undefined}
+          onChange={event => changeAttendanceFilter('from', event.target.value)}/></label>
+        <label>To<input type="date" value={activeFilters.get('to') ?? ''} min={activeFilters.get('from') ?? undefined}
+          onChange={event => changeAttendanceFilter('to', event.target.value)}/></label></>}
+        <div className="portal-select-field"><span>Project</span><PortalSelect label="Project" openDownward value={activeFilters.get('project') ?? ''} onChange={value => changeAttendanceFilter('project', value)}>
+          <option value="">All projects</option>{options.projects.map(project => <option key={project.id} value={project.id}>{project.label}</option>)}
+        </PortalSelect></div>
+        <div className="portal-select-field"><span>Attendance status</span><PortalSelect label="Attendance status" value={activeFilters.get('attendance') ?? ''} onChange={value => changeAttendanceFilter('attendance', value)}>
+          <option value="">All statuses</option>{attendanceStatuses.map(status => <option key={status}>{status}</option>)}
+        </PortalSelect></div>
+        <div className="portal-select-field"><span>Review status</span><PortalSelect label="Review status" value={attendanceReview} onChange={value => setAttendanceReview(value)}>
+          <option value="">{attendanceView === 'review' ? 'All needing review' : 'All review statuses'}</option>
+          <option value="submitted">Pending review</option><option value="correction">Correction requested</option>
+          {attendanceView !== 'review' && <option value="accepted">Approved</option>}
+        </PortalSelect></div>
+        <div className="portal-select-field"><span>Work location</span><PortalSelect label="Work location" value={activeFilters.get('workLocation') ?? ''} onChange={value => changeAttendanceFilter('workLocation', value)}>
+          <option value="">All locations</option>{attendanceWorkLocations.map(location => <option key={location}>{location}</option>)}
+        </PortalSelect></div>
+        {(filters || search || attendanceReview) && <button className="button" onClick={() => { setFilters(''); setSearch(''); setAttendanceReview(''); }}>Clear filters</button>}
+      </div>}
       {agreementRegistry && <div className="offer-register-toolbar">
         <nav className="offer-register-views" aria-label="Agreement register views">
           <a href={agreementPath} aria-current={!agreementHistory && !queue ? 'page' : undefined}><FileText size={16} aria-hidden="true"/> Current agreements</a>
           <a href={agreementPath + '?view=voided'} aria-current={agreementHistory ? 'page' : undefined}><History size={16} aria-hidden="true"/> Voided history</a>
         </nav>
       </div>}
-      {queue && !projects && <div className="record-actions"><span>Showing records awaiting action</span><a className="text-link" href={'#' + module}>View all records</a></div>}
+      {queue && !projects && !attendance && <div className="record-actions"><span>Showing records awaiting action</span><a className="text-link" href={'#' + module}>View all records</a></div>}
       {filterable && !attendance && <form key={filters} className="record-actions" onSubmit={event => {
         event.preventDefault();
         const params = new URLSearchParams();
         for (const [key, value] of new FormData(event.currentTarget)) if (value) params.set(key, String(value));
         setFilters(params.toString());
       }}>
-        <label>Filter by project<select name="project" defaultValue={new URLSearchParams(filters).get('project') ?? ''}>
+        <div className="portal-select-field"><span>Filter by project</span><PortalSelect label="Filter by project" name="project" defaultValue={new URLSearchParams(filters).get('project') ?? ''}>
           <option value="">All accessible projects</option>{options.projects.map(project => <option key={project.id} value={project.id}>{project.label}</option>)}
-        </select></label>
+        </PortalSelect></div>
         <label>From date<input name="from" type="date" defaultValue={new URLSearchParams(filters).get('from') ?? ''}/></label>
         <label>To date<input name="to" type="date" defaultValue={new URLSearchParams(filters).get('to') ?? ''}/></label>
         <button className="button" disabled={loading}>Apply filters</button>
@@ -498,7 +547,7 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
           })}</tbody>
         </table></div>}
         {attendance && filtered.length > 0 && <div className="table-wrap stack"><table className="experience-register attendance-register">
-          <thead><tr>{['Date', 'Employee', 'Project & Manager', 'Hours Worked', 'Status', 'Actions'].map(label =>
+          <thead><tr>{['Date', 'Employee', 'Project & Manager', 'Work location', 'Hours Worked', 'Status', 'Actions'].map(label =>
             <th scope="col" key={label}>{label}</th>)}</tr></thead>
           <tbody>{filtered.map(item => {
             const record = item as ModuleRecord<'attendance'>;
@@ -506,15 +555,16 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
             const date = formatAttendanceDate(record.input.date);
             const hours = formatWorkedHours(record.input);
             return <tr key={record.id} data-record-id={record.id}>
-              <td className="attendance-cell-date" data-label="Date">{date}{record.input.checkIn && <small>{record.input.checkIn}{record.input.checkOut && ' → ' + record.input.checkOut}</small>}
+              <td className="attendance-cell-date" data-label="Date">{date}{record.input.checkIn && <small>{formatEmployeeTime(record.input.checkIn)}{record.input.checkOut && ' – ' + formatEmployeeTime(record.input.checkOut)}</small>}
                 {record.input.checkOutDate && record.input.checkOutDate !== record.input.date && <small>Out {formatAttendanceDate(record.input.checkOutDate)}</small>}
-                {record.input.workLocation && <small>{record.input.workLocation}</small>}</td>
+                </td>
               <td className="attendance-cell-employee" data-label="Employee"><strong>{record.title}</strong><small>{record.attendanceEmployee?.code ?? employee?.label.split(' · ').at(-1)}</small></td>
               <td className="attendance-cell-project" data-label="Project & Manager">{record.projectTitle ?? '—'}
                 {(record.attendanceEmployee?.manager || employee?.manager) && <small>Mgr: {record.attendanceEmployee?.manager || employee?.manager}</small>}</td>
+              <td className={'attendance-cell-location' + (record.input.workLocation ? '' : ' attendance-location-unset')} data-label="Work location">{record.input.workLocation ?? '—'}</td>
               <td className={'attendance-cell-hours' + (hours === '—' ? ' attendance-hours-unset' : '')} data-label="Hours Worked"><div>{hours}
                 {Boolean(record.input.unpaidBreakMinutes) && <small>{record.input.unpaidBreakMinutes} min unpaid break</small>}</div></td>
-              <td className="attendance-cell-status" data-label="Status"><strong>{record.input.attendance}</strong><small>{record.attendanceClockOpen ? 'Checked in' : moduleStateLabels[record.state]}</small></td>
+              <td className="attendance-cell-status" data-label="Status"><strong className="attendance-row-status" data-status={record.input.attendance}>{record.input.attendance}</strong><small>{record.attendanceClockOpen ? 'Checked in' : moduleStateLabels[record.state]}</small></td>
               <td className="attendance-cell-actions" data-label="Actions"><div className="performance-actions attendance-actions">
                 <button className="button" onClick={() => openRecord(record)}>View</button>
                 {canCreateModule(module, staff.role) && !record.attendanceClockOpen && ['submitted', 'accepted'].includes(record.state) &&
@@ -553,13 +603,14 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
         </table></div>}
         {!filtered.length && (search.trim()
           ? <Empty icon={Search} title={`No records match “${search.trim()}”`} hint="Check the spelling, or search by name or code."><button className="button" onClick={() => setSearch('')}>Clear search</button></Empty>
-          : filters && !governmentOnly ? <Empty icon={Search} title="No records for these filters" hint={agreementRegistry ? 'Choose another role or show all roles.' : attendance ? 'Choose another date or clear the filter.' : 'Try a wider date range or another project.'}><button className="button" onClick={() => setFilters('')}>Clear filters</button></Empty>
+          : filters && !governmentOnly ? <Empty icon={Search} title="No records for these filters" hint={agreementRegistry ? 'Choose another role or show all roles.' : attendance ? 'Try different filters or check All records.' : 'Try a wider date range or another project.'}><button className="button" onClick={() => setFilters('')}>Clear filters</button></Empty>
             : queue ? <Empty icon={CircleCheck} title="Nothing is waiting here" hint="Everything in this queue has been dealt with."/>
-              : <Empty icon={FileText} title={credentials ? (accountStatus ? 'No ' + accountStatus + ' accounts' : 'No accounts yet') : `No ${config.title.toLowerCase()} yet`} hint={showExperienceForm ? (credentials ? 'Use the form above to provision an account.' : attendance ? 'Use the form above to log attendance.' : 'Use the form above to prepare a document.') : canCreateModule(module, staff.role) ? `Use “${config.create}” to add the first record.` : 'Records will appear here once they are added.'}/>)}
+              : <Empty icon={FileText} title={credentials ? (accountStatus ? 'No ' + accountStatus + ' accounts' : 'No accounts yet') : `No ${config.title.toLowerCase()} yet`} hint={showExperienceForm ? (credentials ? 'Use the form above to provision an account.' : 'Use the form above to prepare a document.') : canCreateModule(module, staff.role) ? attendance ? 'Use Record an exception to add a manual entry.' : `Use “${config.create}” to add the first record.` : 'Records will appear here once they are added.'}/>)}
         {searched?.more && <p className="empty">Showing the first matches. Type more to narrow them.</p>}
         {data.next && <button className="button more" disabled={busy} onClick={() => void loadMore()}>Load more</button>}
       </>}
     </section>}
     {del.dialog}
+    </>}
   </>;
 }

@@ -47,10 +47,13 @@ export type EmployeeAttendanceDay = {
   workLocation?: AttendanceWorkLocation;
 };
 
+export type AttendanceCalendarDay = { holiday: boolean; scheduled: boolean | null };
+
 export type EmployeeAttendance = {
   today: string;
   serverTime: number;
   officeHours: OfficeHours | null;
+  calendar?: Record<string, AttendanceCalendarDay>;
   month: string;
   assigned: boolean;
   checkInOpensAt?: number;

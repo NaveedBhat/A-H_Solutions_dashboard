@@ -20,7 +20,7 @@ VITE_AUTH_EMULATOR=http://127.0.0.1:9191
 
 Start the sign-in emulator with `firebase emulators:start --only auth --project demo-ah-portal` (no Java needed). Create the local database with `npm run db:migrate:local`, then seed demo data with `node scripts/seed-local.mjs`. Run `npm run build`, then start `npm run worker:local` and `npm run dev` in separate terminals. The UI uses [localhost port 3001](http://127.0.0.1:3001/), and its API uses port 8789. The development renderer uses Wrangler's local R2 storage.
 
-For local issuance, upload the approved PNG to private Wrangler storage with `wrangler r2 object put ah-dashboard-local/private/signatures/ahmad-hassan-v1.png --file /absolute/path/to/signature.png --local --env local`. Set `DIRECTOR_SIGNATURE_KEY=private/signatures/ahmad-hassan-v1.png` in the ignored `.dev.vars.local` file and restart the Worker.
+The local seed script installs a synthetic signing image for browser tests. To preview issuance with an approved PNG, upload it to private Wrangler storage with `wrangler r2 object put ah-dashboard-local/private/signatures/ahmad-hassan-v1.png --file /absolute/path/to/signature.png --local --env local`. Set `DIRECTOR_SIGNATURE_KEY=private/signatures/ahmad-hassan-v1.png` in the ignored `.dev.vars.local` file and restart the Worker.
 
 Demo identities are `admin@example.test`, `hr@example.test`, `payroll@example.test`, and `field@example.test`. The local-only password is `LocalPreview26!`. Provision production staff separately.
 

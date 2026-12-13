@@ -42,7 +42,7 @@ function calendarStatus(date: string, data: EmployeeAttendance, joiningDate: str
   if (day?.open) return 'Checked in';
   return reportDayStatus({
     date, today: data.today, joiningDate, recorded: day?.status, holidays: leave?.policy.holidays ?? [],
-    workdays: leave ? data.officeHours?.weekdays : undefined, request: leave?.requests.find(request => request.date === date),
+    calendarDay: data.calendar?.[date], workdays: leave ? data.officeHours?.weekdays : undefined, request: leave?.requests.find(request => request.date === date),
   });
 }
 
@@ -164,7 +164,7 @@ export function EmployeeWorkspace({ user, profile, onSignOut }: {
     <aside className="employee-rail">
       <div className="employee-brand"><img src="/brand/logo-mark.webp" width="38" height="38" alt=""/><div><strong>A&amp;H Solutions</strong><span>Employee portal</span></div></div>
       <nav aria-label="Employee workspace">{pages.map(({ id, label, icon: Icon }) =>
-        <a key={id} href={'#' + id} aria-current={page === id ? 'page' : undefined}><Icon size={19}/><span>{label}</span></a>)}</nav>
+        <a key={id} href={'#' + id} aria-current={page === id ? 'page' : undefined}><Icon size={19} aria-hidden="true"/><span>{label}</span></a>)}</nav>
       <div className="employee-rail-person"><span className="employee-avatar">{initials}</span><span><strong>{profile.name}</strong><small>{profile.code}</small></span></div>
     </aside>
     <div className="employee-workspace-main">

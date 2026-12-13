@@ -1,7 +1,7 @@
 import { CalendarClock, Sunrise, Sunset } from 'lucide-react';
 import type { CSSProperties } from 'react';
 import { formatEmployeeTime } from './employeeTime';
-import type { EmployeeAttendanceDay, OfficeHours } from '../shared/employeePortal';
+import { employeeUnpaidBreakMinutes, type EmployeeAttendanceDay, type OfficeHours } from '../shared/employeePortal';
 import { attendanceElapsedMinutes } from '../shared/modules';
 
 const timeMinutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
@@ -38,7 +38,7 @@ export function EmployeeShiftProgress({ schedule, date, time }: { schedule: Offi
   </section>;
 }
 
-export function liveWorkedMinutes(shift: EmployeeAttendanceDay, date: string, time: string) {
+export function liveWorkedMinutes(shift: EmployeeAttendanceDay, date: string, time: string, at: number) {
   const elapsed = attendanceElapsedMinutes({ ...shift, checkOutDate: date, checkOut: time });
-  return elapsed === undefined ? undefined : Math.max(0, elapsed - (shift.unpaidBreakMinutes ?? 0));
+  return elapsed === undefined ? undefined : Math.max(0, elapsed - employeeUnpaidBreakMinutes(shift, at));
 }

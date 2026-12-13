@@ -4,6 +4,7 @@ import { expect, test, type Page } from '@playwright/test';
 const password = 'LocalPreview26!';
 async function signIn(page: Page, account: 'admin' | 'hr' | 'payroll', hash: string) {
   await page.goto('/' + hash);
+  if (account === 'hr') await page.getByRole('tab', { name: 'HR', exact: true }).click();
   await page.getByLabel('Work email').fill(account + '@example.test');
   await page.getByLabel('Password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Sign in' }).click();
@@ -98,6 +99,7 @@ test('people only get the reports their role may see', async ({ page }) => {
   expect(hrNames).toContain('Employees');
   for (const forbidden of ['Payslips', 'Staff-access', 'Activity-log', 'credentials', 'Document-wording']) expect(hrNames, forbidden).not.toContain(forbidden);
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Sign out?' }).getByRole('button', { name: 'Sign out', exact: true }).click();
   await signIn(page, 'payroll', '#overview');
   const [payrollZip] = await Promise.all([page.waitForEvent('download', { timeout: 60_000 }), page.getByRole('button', { name: 'Download full report (ZIP)' }).click()]);
   const payrollNames = [...unzip(readFileSync((await payrollZip.path())!)).keys()].filter(name => name.endsWith('.csv'));

@@ -33,7 +33,7 @@ test('administrators can delete records for good, and what is still in use is pr
   // Only administrators; unknown records and unknown kinds are refused.
   const draft = await (await request.post('/api/offers', { headers: admin, data: { employeeId: 'DEMO-001', letterDate: '2026-12-01' } })).json() as { id: string };
   for (const headers of Object.values(others)) expect((await remove('offers', draft.id, headers)).status()).toBe(403);
-  expect((await request.post('/api/delete', { headers: admin, data: { type: 'staff', id: draft.id } })).status()).toBe(400);
+  expect((await request.post('/api/delete', { headers: admin, data: { type: 'unknown', id: draft.id } })).status()).toBe(400);
   expect((await remove('offers', 'no-such-offer')).status()).toBe(404);
   expect((await request.post('/api/delete', { data: { type: 'offers', id: draft.id } })).status()).toBe(401);
   expect(await exists(`/api/offers/${draft.id}/record`)).toBe(true);

@@ -55,6 +55,12 @@ test('nine registers save records, enforce project scope and retrieve issued PDF
   expect(changedProfile.ok(), await changedProfile.text()).toBe(true);
   expect((await request.post('/api/employees/' + employeeId, { headers: hr, data: current })).status()).toBe(409);
   expect((await request.get('/api/employees/' + employeeId, { headers: field })).status()).toBe(403);
+  for (const operation of ['invite', 'disable']) {
+    expect((await request.post('/api/employee-access/' + employeeId, { headers: hr, data: { action: operation } })).status()).toBe(403);
+  }
+  const unassigned = await request.get('/api/modules/projects', { headers: field });
+  expect(unassigned.ok()).toBe(true);
+  expect((await unassigned.json()).items).toEqual([]);
   const milestone = await action('government', gov, 'save-milestone', { fields: { title: 'District launch', dueOn: '2026-12-01', status: 'Planned' } });
   expect(milestone.milestones?.[0].title).toBe('District launch');
   const updateMilestone = await action('government', gov, 'save-milestone', { fields: { ...milestone.milestones?.[0], status: 'Completed' } });
@@ -66,6 +72,10 @@ test('nine registers save records, enforce project scope and retrieve issued PDF
   }, hr);
   expect((await action('attendance', attendance, 'accept')).input).toMatchObject({ attendance: 'Present' });
   const perf = await add('performance', { employeeId, projectId: standard.id, period: '2026-11', target: 20, completed: 17, notes: '' });
+  const deniedRemoval = await request.post(`/api/modules/performance/${perf.id}/action`, {
+    headers: hr, data: { action: 'remove-performance', fields: { updatedAt: perf.updatedAt } },
+  });
+  expect(deniedRemoval.status()).toBe(403);
   expect((await action('performance', perf, 'accept')).state).toBe('accepted');
   const reportFields = { projectId: standard.id, date: '2026-11-13', activity: 'GPay merchant revisits', completed: 17, notes: '' };
   const report = await add('reports', reportFields);
@@ -90,7 +100,11 @@ test('nine registers save records, enforce project scope and retrieve issued PDF
     expect((await request.get('/api/modules/' + restricted, { headers: assigned })).status()).toBe(403);
   }
   const scoped = await request.get('/api/modules/projects', { headers: assigned });
+  expect(scoped.ok()).toBe(true);
   expect((await scoped.json()).items.map((item: ModuleRecord) => item.id)).toEqual([standard.id]);
+  const fieldOptions = await request.get('/api/modules/projects/options', { headers: assigned });
+  expect(fieldOptions.ok()).toBe(true);
+  expect((await fieldOptions.json()).projects.map((item: { id: string }) => item.id)).toEqual([standard.id]);
   expect((await request.post('/api/modules/reports', { headers: assigned, data: reportFields })).status()).toBe(403);
   expect((await request.post('/api/modules/reports', { headers: assigned, data: { ...reportFields, projectId: gov.id } })).status()).toBe(403);
   await action('credentials', account, 'deactivate');
@@ -109,7 +123,15 @@ test('nine registers save records, enforce project scope and retrieve issued PDF
   await action('credentials', account, 'restore');
 
   const agreement = await add('agreements', { employeeId, projectId: gov.id, date: '2026-11-13', position: 'Operation Head (Government Projects)', monthlyBase: 0, profitShare: 0,
-    fallback: 0, baseline: 10000000, multiplier: 2, privateRate: 5000, governmentRate: 15000, recruitmentScope: 'both' });
+    fallback: 0, baseline: 10000000, multiplier: 2, privateRate: 5000, governmentRate: 15000, recruitmentScope: 'both' }, hr);
+  const editedAgreement = await request.post(`/api/modules/agreements/${agreement.id}/edit`, {
+    headers: hr, data: { updatedAt: agreement.updatedAt, fields: { ...agreement.input, monthlyBase: 100000 } },
+  });
+  expect(editedAgreement.ok(), await editedAgreement.text()).toBe(true);
+  expect((await request.post('/api/delete', { headers: hr, data: { type: 'agreements', id: agreement.id } })).status()).toBe(403);
+  expect((await request.post(`/api/modules/agreements/${agreement.id}/revision`, {
+    headers: hr, data: { action: 'discard', reason: 'Permission test' },
+  })).status()).toBe(403);
   const payslip = await add('payslips', { employeeId, period, workDays: 26, presentHalfDays: 0, achieved: 10000, deductions: 0, notes: '', attendanceSource: 'approved' });
   expect(payslip.payroll?.net).toBe(119231);
   expect(payslip.attendanceIds).toEqual([attendance.id]);
@@ -117,7 +139,12 @@ test('nine registers save records, enforce project scope and retrieve issued PDF
   const experience = await add('experience', { employeeId, date: '2026-11-30', endDate: '2026-11-29', notes: 'Sample certificate.' });
 
   for (const record of [agreement, payslip, experience]) {
-    await action(record.module, record, 'submit');
+    await action(record.module, record, 'submit', {}, record.module === 'agreements' ? hr : admin);
+    if (record.module === 'agreements') {
+      expect((await request.post(`/api/modules/agreements/${record.id}/action`, { headers: hr, data: { action: 'approve' } })).status()).toBe(409);
+      const stillInReview = await request.get(`/api/modules/agreements/${record.id}/record`, { headers: hr });
+      expect(await stillInReview.json()).toMatchObject({ state: 'review' });
+    }
     await action(record.module, record, 'approve');
     if (record.module === 'payslips') {
       expect((await request.post(`/api/modules/payslips/${record.id}/action`, { headers: admin, data: { action: 'issue' } })).status()).toBe(409);
@@ -136,6 +163,27 @@ test('nine registers save records, enforce project scope and retrieve issued PDF
     expect(createHash('sha256').update(bytes).digest('hex')).toBe(issued.checksum);
     expect((await action(record.module, record, 'issue')).checksum).toBe(issued.checksum);
   }
+  const payroll = await login(request, 'payroll@example.test');
+  const privilegedRoutes = ['/api/staff-access', '/api/staff-access/projects', '/api/system/backup',
+    '/api/system/audit', '/api/brand/signature', '/api/templates', '/api/office-hours',
+    '/api/leave-requests', '/api/profile-corrections', '/api/modules/attendance/monthly?month=2026-11'];
+  for (const headers of [hr, field, payroll]) {
+    for (const route of privilegedRoutes) expect((await request.get(route, { headers })).status(), route).toBe(403);
+  }
+  for (const headers of [field, payroll]) {
+    expect((await request.get(`/api/modules/agreements/${agreement.id}/pdf`, { headers })).status()).toBe(403);
+    expect((await request.get('/api/offers', { headers })).status()).toBe(403);
+    expect((await request.get('/api/employees', { headers })).status()).toBe(403);
+  }
+  for (const headers of [hr, field]) {
+    expect((await request.get(`/api/modules/payslips/${payslip.id}/pdf`, { headers })).status()).toBe(403);
+    expect((await request.get('/api/payroll-runs/' + period, { headers })).status()).toBe(403);
+  }
+  expect((await request.get(`/api/modules/payslips/${payslip.id}/pdf`, { headers: payroll })).ok()).toBe(true);
+  expect((await request.get(`/api/modules/agreements/${agreement.id}/pdf`)).status()).toBe(401);
+  const hrAgreement = await request.get(`/api/modules/agreements/${agreement.id}/pdf`, { headers: hr });
+  expect(hrAgreement.ok()).toBe(true);
+  expect((await hrAgreement.body()).subarray(0, 4).toString()).toBe('%PDF');
   const correct = await request.post(`/api/modules/payslips/${payslip.id}/revision`, { headers: admin, data: { action: 'reissue', reason: 'Correct approved deduction' } });
   expect(correct.ok(), await correct.text()).toBe(true);
   const replacement = await correct.json() as ModuleRecord<'payslips'>;
@@ -195,6 +243,12 @@ test('nine registers save records, enforce project scope and retrieve issued PDF
     const headingLink = page.locator(`aside a[href="#${module}"]`);
     await expect(headingLink).toHaveAttribute('aria-current', 'page');
   }
+  const deletedField = await request.post('/api/delete', { headers: admin, data: { type: 'staff', id: account.accountUid } });
+  expect(deletedField.ok(), await deletedField.text()).toBe(true);
+  expect((await request.get('/api/session', { headers: assigned })).status()).toBe(401);
+  expect((await request.post(`/api/modules/credentials/${account.id}/action`, {
+    headers: admin, data: { action: 'restore' },
+  })).status()).toBe(404);
 });
 
 test('monthly CSV and employee attendance agree after an office-hours change', async ({ request, page }) => {
@@ -214,6 +268,10 @@ test('monthly CSV and employee attendance agree after an office-hours change', a
   const activation = await request.post(authUrl('resetPassword'), { data: { oobCode: invitationCode, newPassword: samplePassword } });
   expect(activation.ok(), await activation.text()).toBe(true);
   const employee = await login(request, email);
+  for (const route of ['/api/session', '/api/employees', '/api/offers', '/api/staff-access', '/api/system/backup']) {
+    expect((await request.get(route, { headers: employee })).status(), route).toBe(401);
+  }
+  expect((await request.get('/api/employee-portal/session', { headers: admin })).status()).toBe(403);
   const month = '2026-11';
   const saved = await request.get('/api/office-hours', { headers: admin });
   expect(saved.ok()).toBe(true);
@@ -266,6 +324,20 @@ test('monthly CSV and employee attendance agree after an office-hours change', a
       [month, code, 'Calendar ' + code, before.team.project,
         ...monthlyTeamStatuses.map(status => before.team.counts[status]), before.team.workedMinutes / 60],
     ]));
+    await page.goto('/employee');
+    await page.getByLabel('Work email').fill(email);
+    await page.getByLabel('Password', { exact: true }).fill(samplePassword);
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    const signOut = page.getByRole('button', { name: 'Sign out', exact: true });
+    await signOut.click();
+    const confirmation = page.getByRole('dialog', { name: 'Sign out?' });
+    await expect(confirmation).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(confirmation).toBeHidden();
+    await expect(signOut).toBeFocused();
+    await signOut.click();
+    await confirmation.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await expect(page.getByLabel('Work email')).toBeVisible();
   } finally {
     if (original) expect((await request.post('/api/office-hours', { headers: admin, data: original })).ok()).toBe(true);
   }

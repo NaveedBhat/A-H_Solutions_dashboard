@@ -1,8 +1,10 @@
+import { moduleApi } from '../worker/modules';
 import { adminAttendanceMonthly } from '../worker/adminAttendance';
 import { backupCollections } from '../shared/system';
 import { attendanceCalendar, calendarSettingWrite } from '../worker/attendanceCalendar';
 import { reportDayStatus, leaveStatus, type LeaveRequest, type MonthlyTeamAttendance } from '../shared/employeeLeave';
-import { closeDueEmployeeShifts } from '../worker/employeePortal';
+import type { EmployeePresence } from '../shared/employeePortal';
+import { closeDueEmployeeShifts, employeePortal } from '../worker/employeePortal';
 import { nextOfficeCheckIn, upcomingOfficeWindow } from '../shared/officeClock';
 import { attendanceElapsedMinutes, calculatePay, formatWorkedHours } from '../shared/modules';
 import type { Employee } from '../shared/domain';
@@ -401,6 +403,69 @@ test('scheduled checkout saves the office cutoff once and clears the active cloc
 });
 
 
+test('employee unpaid breaks deduct actual time, while meal and short breaks remain paid', async t => {
+  const { env } = stand_in();
+  env.EMPLOYEE_PORTAL_ENABLED = 'true';
+  env.LOCAL_DEMO = 'true';
+  env.FIREBASE_PROJECT_ID = 'demo-employee-break';
+  env.FIREBASE_AUTH_EMULATOR = 'http://127.0.0.1:9191';
+  const uid = 'employee-break-user';
+  const employeeId = 'employee-1';
+  const id = 'attendance-break';
+  const date = '2026-12-14';
+  const at = (time: string) => Date.parse(date + 'T' + time + ':00+05:30');
+  const officeWindow = { startsAt: at('09:00'), endsAt: at('17:00') };
+  t.mock.timers.enable({ apis: ['Date'], now: at('12:00') });
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ users: [{ localId: uid }] }));
+
+  const url = new URL('https://portal.test/api/employee-portal/presence');
+  async function presence(command?: { mode: string; minutes?: number }) {
+    const response = await employeePortal(new Request(url, {
+      method: command ? 'POST' : 'GET',
+      headers: { Authorization: 'Bearer employee-test', 'Content-Type': 'application/json' },
+      body: command ? JSON.stringify(command) : undefined,
+    }), env, url);
+    return await response.json() as EmployeePresence;
+  }
+  const db = database(env);
+  await db.commit([
+    { collection: 'portalEmployees', id: employeeId, data: { id: employeeId, status: 'Active', email: 'employee@example.test' } },
+    { collection: 'portalEmployeeAccess', id: uid, data: { employeeId, state: 'active', email: 'employee@example.test' } },
+  ]);
+  const breakCommands = [{ mode: 'meal' }, { mode: 'break', minutes: 15 }, { mode: 'unpaid', minutes: 30 }];
+  for (const command of breakCommands) await assert.rejects(presence(command), { status: 409 });
+  await db.commit([
+    { collection: 'portal_attendance', id, data: { id, attendanceClockOpen: true, input: {
+      employeeId, projectId: 'project-1', date, attendance: 'Present', checkIn: '08:45', notes: '', officeWindow,
+    } } },
+    { collection: 'portalAttendanceClocks', id: employeeId, data: { recordId: id, endsAt: officeWindow.endsAt } },
+  ]);
+
+  assert.equal((await presence({ mode: 'unpaid', minutes: 90 })).endsAt, new Date(at('13:30')).toISOString());
+  assert.equal((await presence()).mode, 'unpaid');
+  await assert.rejects(presence({ mode: 'unpaid', minutes: 30 }), { status: 409 });
+  t.mock.timers.setTime(at('12:20'));
+  assert.deepEqual(await presence({ mode: 'available' }), { mode: 'available', breakPolicy: { mealMinutes: 60, shortMinutes: 15 } });
+  assert.equal((await presence({ mode: 'meal' })).endsAt, new Date(at('13:20')).toISOString());
+  t.mock.timers.setTime(at('12:35'));
+  assert.equal((await presence({ mode: 'available' })).mode, 'available');
+  assert.equal((await presence({ mode: 'break', minutes: 15 })).endsAt, new Date(at('12:50')).toISOString());
+  t.mock.timers.setTime(at('12:40'));
+  assert.equal((await presence({ mode: 'available' })).mode, 'available');
+  t.mock.timers.setTime(at('16:50'));
+  assert.equal((await presence({ mode: 'unpaid', minutes: 120 })).endsAt, new Date(at('17:00')).toISOString());
+  t.mock.timers.setTime(at('17:05'));
+  await closeDueEmployeeShifts(env);
+
+  const closed = await db.get<{ input: Parameters<typeof formatWorkedHours>[0] }>('portal_attendance', id);
+  assert.equal(closed?.data.input.unpaidBreakMinutes, 30);
+  assert.equal(formatWorkedHours(closed!.data.input), '7h 30m');
+  assert.equal((await presence()).mode, 'available');
+  assert.equal(await db.get('portalAttendanceClocks', employeeId), null);
+  for (const command of breakCommands) await assert.rejects(presence(command), { status: 409 });
+});
+
+
 test('leave decisions preserve actual attendance and distinguish absence from auto-approved leave', () => {
   const request: LeaveRequest = { id: 'r1', employeeId: 'e1', employeeName: 'Employee', date: '2026-12-14',
     type: 'Paid', reason: 'Personal', state: 'pending', updatedAt: '2026-12-14T05:00:00Z' };
@@ -476,4 +541,20 @@ test('database backup captures audit, attendance metadata and empty collections 
   sqlite.prepare("INSERT INTO records (collection,id,snapshot,sort_at) VALUES ('portalMeta','too-large',?,'2026-11-10')")
     .run(JSON.stringify('a'.repeat(4 * 1024 * 1024)));
   assert.equal(await db.backupSnapshot(backupCollections), null);
+});
+
+test('a held government project is excluded from open project selectors and assigned Field scope', async () => {
+  const { env } = stand_in();
+  const db = database(env);
+  const admin = { uid: 'admin', displayName: 'Admin', role: 'admin' as const, projectIds: [], active: true };
+  const field = { ...admin, uid: 'field-test', role: 'field' as const, projectIds: ['released', 'held'] };
+  await db.commit([
+    { collection: 'portal_projects', id: 'released', data: { id: 'released', module: 'projects', projectId: 'released', title: 'Released project', state: 'active', input: { territory: 'Srinagar' } } },
+    { collection: 'portal_government', id: 'held', data: { id: 'held', module: 'government', projectId: 'held', title: 'Held project', state: 'active', input: { territory: 'Srinagar' } } },
+  ]);
+  for (const staff of [admin, field]) {
+    const response = await moduleApi(new Request('https://example.test/api/modules/projects/options'), env, staff);
+    const result = await response.json() as { projects: { id: string }[] };
+    assert.deepEqual(result.projects.map(project => project.id), ['released']);
+  }
 });

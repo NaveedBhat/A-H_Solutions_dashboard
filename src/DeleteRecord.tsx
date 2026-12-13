@@ -8,6 +8,7 @@ export type DeleteTarget = { type: DeleteType; id: string; name: string; discard
 
 /** What the person is told will happen, in plain words. Every kind ends with the same warning. */
 const consequences: Record<DeleteType, (name: string) => string> = {
+  staff: name => `${name} loses staff access immediately. Their staff account and any linked Field credentials are permanently removed from the portal database.`,
   offers: name => `The offer letter for ${name} is removed, and its issued PDF is deleted from storage.`,
   employees: name => `${name} is removed together with their offer letters, agreements, payslips, experience letters, attendance, performance and report entries, history, and all of their stored PDFs.`,
   projects: name => `The project “${name}” is removed. This only works when no employee or field account is assigned to it.`,

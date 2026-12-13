@@ -1,6 +1,7 @@
+import { EmployeeDocuments } from './EmployeeDocuments';
+import { useConfirmSignOut } from './ConfirmSignOut';
 import { ProfileCorrectionForm, WorkEmail } from './ProfileCorrections';
 import { reportDayStatus, type AttendanceReportStatus } from '../shared/employeeLeave';
-import { EmployeeDropdown } from './EmployeeDropdown';
 import { EmployeeAttendanceReport, EmployeeLeavePage, attendanceTone, statusIcons, useEmployeeLeave, type LeaveData } from './EmployeeLeavePage';
 import { formatEmployeeTime } from './employeeTime';
 import { EmployeePresenceControls } from './EmployeePresenceControls';
@@ -10,7 +11,7 @@ import { EmployeeCheckoutSummary } from './EmployeeCheckoutSummary';
 import { useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { ArrowDownLeft, ArrowRight, ArrowUpRight, BadgeCheck, BriefcaseBusiness, Building2, CalendarCheck, CalendarDays, ChevronLeft, ChevronRight, CircleCheck, Clock3, Info, House, IdCard, LayoutGrid, LogIn, LogOut, MapPin, UserRound, type LucideIcon } from 'lucide-react';
-import type { EmployeeAttendance, EmployeeAttendanceDay, EmployeePortalSession } from '../shared/employeePortal';
+import { employeeUnpaidBreakMinutes, type EmployeeAttendance, type EmployeeAttendanceDay, type EmployeePortalSession } from '../shared/employeePortal';
 import { api } from './client';
 import { attendanceWorkLocations, type AttendanceWorkLocation } from '../shared/modules';
 
@@ -138,9 +139,10 @@ export function EmployeeWorkspace({ user, profile, onSignOut }: {
   const ended = Boolean(shiftEndsAt && now.getTime() >= shiftEndsAt);
   const current = ended && savedCurrent && shiftEndsAt ? {
     ...savedCurrent, open: false, checkOut: officeClock.format(shiftEndsAt), checkOutDate: businessDate(new Date(shiftEndsAt)),
-    minutes: liveWorkedMinutes(savedCurrent, localDay, localTime),
+    unpaidBreakMinutes: employeeUnpaidBreakMinutes(savedCurrent, shiftEndsAt),
+    minutes: liveWorkedMinutes(savedCurrent, businessDate(new Date(shiftEndsAt)), officeClock.format(shiftEndsAt), shiftEndsAt),
   } : savedCurrent;
-  const worked = current?.open ? liveWorkedMinutes(current, localDay, localTime) : current?.minutes;
+  const worked = current?.open ? liveWorkedMinutes(current, localDay, localTime, now.getTime()) : current?.minutes;
   const checkInLock = data?.checkInLock;
   const canCheckIn = Boolean(data?.assigned && data.checkInOpensAt !== undefined && now.getTime() >= data.checkInOpensAt
     && (data.checkInClosesAt === undefined || now.getTime() < data.checkInClosesAt));
@@ -148,6 +150,8 @@ export function EmployeeWorkspace({ user, profile, onSignOut }: {
   const checkedOut = !current?.open && (ended || locked || Boolean(!checkInLock && current?.checkOut && current.date === localDay));
   const clockStatus = error ? 'Unavailable' : !data ? 'Loading' : current?.open ? 'Checked in'
     : current ? 'Attendance recorded' : 'Not checked in';
+
+  const signOutConfirmation = useConfirmSignOut(onSignOut);
 
   function openClockDialog() {
     setActionError('');
@@ -160,22 +164,28 @@ export function EmployeeWorkspace({ user, profile, onSignOut }: {
     }
   }
 
+  const PageIcon = pages.find(item => item.id === page)?.icon ?? LayoutGrid;
+
   return <div className="employee-workspace">
+    {signOutConfirmation.dialog}
     <aside className="employee-rail">
       <div className="employee-brand"><img src="/brand/logo-mark.webp" width="38" height="38" alt=""/><div><strong>A&amp;H Solutions</strong><span>Employee portal</span></div></div>
       <nav aria-label="Employee workspace">{pages.map(({ id, label, icon: Icon }) =>
         <a key={id} href={'#' + id} aria-current={page === id ? 'page' : undefined}><Icon size={19} aria-hidden="true"/><span>{label}</span></a>)}</nav>
-      <div className="employee-rail-person"><span className="employee-avatar">{initials}</span><span><strong>{profile.name}</strong><small>{profile.code}</small></span></div>
+      <a className="employee-rail-person" href="#profile" aria-current={page === 'profile' ? 'page' : undefined}>
+        <span className="employee-avatar" aria-hidden="true">{initials}</span>
+        <span><strong>{profile.name}</strong><small>{profile.code}</small></span>
+      </a>
     </aside>
     <div className="employee-workspace-main">
       <header className="employee-topbar">
-        <div className="employee-crumb"><img src="/brand/logo-mark.webp" width="34" height="34" alt=""/><span>Employee portal</span><ChevronRight size={14}/><strong>{title}</strong></div>
-        <button type="button" className="employee-signout" onClick={() => void onSignOut().catch(() => setActionError('Sign-out failed. Please try again.'))}><LogOut size={16}/> Sign out</button>
+        <div className="employee-crumb"><img src="/brand/logo-mark.webp" width="34" height="34" alt=""/><span className="employee-current-icon"><PageIcon size={18} aria-hidden="true"/></span><strong>{title}</strong></div>
+        <button type="button" className="employee-signout" onClick={signOutConfirmation.open}><LogOut size={16}/> Sign out</button>
       </header>
       <main className="employee-content" id="employee-content">
-        {page === 'overview' ? <section className="employee-hero">
+        {page === 'overview' ? <section className="employee-hero" aria-label="Employee overview">
           <div>
-            <p>{today ? fullDate(today) : 'Employee overview'}</p>
+            <p><CalendarDays size={14} aria-hidden="true"/> {today ? fullDate(today) : 'Employee overview'}</p>
             <h1>Welcome, {profile.name.split(/\s+/)[0]}</h1>
             <span>{profile.title} <i/> {profile.department}</span>
             <dl className="employee-hero-id"><dt>Employee ID</dt><dd>{profile.code}</dd></dl>
@@ -185,7 +195,7 @@ export function EmployeeWorkspace({ user, profile, onSignOut }: {
         {(page === 'overview' || page === 'attendance') && <section className="employee-shift-bar" aria-label="Shift status and actions">
           <div className="employee-shift-status">
             <EmployeePresenceControls user={user} attendanceLabel={checkedOut ? 'Checked out' : clockStatus}
-              workLocation={current?.workLocation}/>
+              workLocation={current?.workLocation} checkedIn={Boolean(current?.open)} onChange={() => refresh(value => value + 1)}/>
           </div>
           <div className="employee-shift-actions">
             {checkedOut && <CheckedOutInfo lock={checkInLock} recordedTime={current?.checkOut}/>}
@@ -199,7 +209,7 @@ export function EmployeeWorkspace({ user, profile, onSignOut }: {
         </section>}
         {actionError && !checkInDialog.current?.open && !checkOutDialog.current?.open && <p className="employee-feedback error" role="alert">{actionError}</p>}
         {notice && page !== 'profile' && <p className="employee-feedback" role="status">{notice}</p>}
-        {page === 'leave' ? <EmployeeLeavePage user={user} leave={leave}/> : page === 'profile' ? <><ProfileCard profile={profile} initials={initials} full/><ProfileCorrectionForm user={user}/></> : <>
+        {page === 'leave' ? <EmployeeLeavePage user={user} leave={leave}/> : page === 'profile' ? <><ProfileCard profile={profile} initials={initials} full/><EmployeeDocuments user={user}/><ProfileCorrectionForm user={user}/></> : <>
           {error && <div className="employee-feedback" role="alert">{error} <button className="employee-text-action" onClick={() => refresh(value => value + 1)}>Retry</button></div>}
           <div className="employee-overview-grid">
             <section className="employee-panel employee-clock">
@@ -258,7 +268,17 @@ export function EmployeeWorkspace({ user, profile, onSignOut }: {
             if (workLocation && !saving) void save('check-in', workLocation);
           }}>
             <h2 id="employee-checkin-title">Check in</h2>
-            <WorkLocationDropdown value={workLocation} onChange={setWorkLocation} disabled={saving}/>
+            <fieldset className="employee-work-location-choices" disabled={saving}>
+              <legend>Where are you working?</legend>
+              {attendanceWorkLocations.map(location => {
+                const Icon = workLocationIcons[location];
+                return <label key={location}>
+                  <input type="radio" name="workLocation" value={location} checked={workLocation === location}
+                    onChange={() => setWorkLocation(location)} required/>
+                  <Icon size={17} aria-hidden="true"/>{location}
+                </label>;
+              })}
+            </fieldset>
             {actionError && <p className="employee-feedback error" role="alert">{actionError}</p>}
             <div className="employee-checkin-actions">
               <button className="button" type="button" disabled={saving} onClick={() => checkInDialog.current?.close()}>Cancel</button>
@@ -325,14 +345,6 @@ function CheckedOutInfo({ lock, recordedTime }: {
       {lock && <p>Next check-in opens <strong>{dateTime.format(lock.opensAt)} IST</strong>.</p>}
     </div>
   </details>;
-}
-
-function WorkLocationDropdown({ value, onChange, disabled }: {
-  value: AttendanceWorkLocation | ''; onChange: (location: AttendanceWorkLocation) => void; disabled: boolean;
-}) {
-  return <EmployeeDropdown label="Where are you working?" value={value} placeholder="Select work location"
-    options={attendanceWorkLocations.map(location => ({ value: location, label: location, icon: workLocationIcons[location] }))}
-    placeholderIcon={MapPin} onChange={onChange} disabled={disabled}/>;
 }
 
 function ProfileCard({ profile, initials, full = false }: { profile: EmployeePortalSession; initials: string; full?: boolean }) {

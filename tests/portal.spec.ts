@@ -5,6 +5,8 @@ const password = 'LocalPreview26!';
 
 async function signIn(page: Page, account: 'admin' | 'hr' | 'field', hash = '') {
   await page.goto('/' + hash);
+  if (account === 'hr') await page.getByRole('tab', { name: 'HR', exact: true }).click();
+  if (account === 'field') await page.getByRole('tab', { name: 'Field Operations' }).click();
   await page.getByLabel('Work email').fill(account + '@example.test');
   await page.getByLabel('Password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Sign in' }).click();
@@ -70,6 +72,16 @@ test('HR submits an offer, admin archives the exact PDF, and a fresh HR session 
     const pdf = await (await archived).body();
     expect(pdf.toString('ascii', 0, 4)).toBe('%PDF');
     expect(createHash('sha256').update(pdf).digest('hex')).toBe(record.checksum);
+    const pdfRoute = `/api/offers/${record.id}/pdf`;
+    expect((await request.get(pdfRoute)).status()).toBe(401);
+    for (const role of ['field', 'payroll']) {
+      const auth = await request.post('http://127.0.0.1:9191/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=local-emulator', {
+        data: { email: role + '@example.test', password, returnSecureToken: true },
+      });
+      expect(auth.ok()).toBe(true);
+      const { idToken } = await auth.json();
+      expect((await request.get(pdfRoute, { headers: { Authorization: 'Bearer ' + idToken } })).status()).toBe(403);
+    }
     expect((await request.get('/api/offers/' + record.id + '/pdf')).status()).toBe(401);
 
     const header = { Authorization: 'Bearer ' + idToken };
@@ -108,7 +120,15 @@ test('field staff see a restricted register on mobile', async ({ browser }) => {
     // No sign-out in the top bar or the bottom dock on a phone; it sits at the bottom of the Menu drawer, with its text.
     await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);
     await page.getByRole('button', { name: 'Menu', exact: true }).click();
-    await page.getByRole('button', { name: 'Sign Out', exact: true }).click();
+    const signOut = page.getByRole('button', { name: 'Sign Out', exact: true });
+    await signOut.click();
+    const confirmation = page.getByRole('dialog', { name: 'Sign out?' });
+    await expect(confirmation.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await confirmation.getByRole('button', { name: 'Cancel' }).click();
+    await expect(confirmation).toBeHidden();
+    await expect(signOut).toBeFocused();
+    await signOut.click();
+    await confirmation.getByRole('button', { name: 'Sign out', exact: true }).click();
     await expect(page.getByLabel('Work email')).toBeVisible();
   } finally { await page.close(); }
 });

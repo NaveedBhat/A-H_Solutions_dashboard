@@ -33,6 +33,7 @@ function createOfferDraft(employee: Employee, letterDate: string, createdBy: str
 
 async function api(request: Request, env: Env) {
   const url = new URL(request.url);
+  if (url.pathname === '/api/employee-portal/documents' || url.pathname.startsWith('/api/employee-portal/documents/')) return employeePortal(request, env, url);
   if (url.pathname === '/api/employee-portal/session' || url.pathname === '/api/employee-portal/attendance' || url.pathname === '/api/employee-portal/presence' || url.pathname === '/api/employee-portal/leave' || url.pathname === '/api/employee-portal/profile-corrections') return employeePortal(request, env, url);
   const staff = await authenticate(request, env);
   if (!staff) throw new HttpError(401, 'An active staff account is required.');
@@ -82,7 +83,7 @@ async function api(request: Request, env: Env) {
     const reports = !held.includes('reports') && canReadModule('reports', staff.role, staff.uid);
     const db = database(env);
     const date = businessDate();
-    const scope = staff.role === 'field' ? await visibleProjects(db, staff) : null;
+    const scope = staff.role === 'field' ? await visibleProjects(db, staff, held) : null;
     const data = await db.todayOperations(date, scope, isFieldLeader(staff) ? undefined : staff.territories, attendance, reports);
     return json({ ...data, date, attendance, reports });
   }

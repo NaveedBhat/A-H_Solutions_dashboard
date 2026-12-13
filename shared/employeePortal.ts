@@ -43,6 +43,7 @@ export type EmployeeAttendanceDay = {
   checkOutDate?: string;
   minutes?: number;
   unpaidBreakMinutes?: number;
+  unpaidBreak?: EmployeeUnpaidBreak;
   open: boolean;
   workLocation?: AttendanceWorkLocation;
 };
@@ -65,7 +66,23 @@ export type EmployeeAttendance = {
 
 export const employeePresenceDurations = [5, 15, 30, 60] as const;
 export type EmployeePresenceDuration = typeof employeePresenceDurations[number];
-export type EmployeePresenceMode = 'available' | 'meal' | 'break';
+export const employeeUnpaidBreakDurations = [30, 60, 90, 120] as const;
+export type EmployeeUnpaidBreakDuration = typeof employeeUnpaidBreakDurations[number];
+export type EmployeeUnpaidBreak = {
+  elapsedMs: number;
+  active?: { startsAt: number; endsAt: number };
+};
+
+export function employeeUnpaidBreakElapsed(breakTime: EmployeeUnpaidBreak, at: number) {
+  const active = breakTime.active;
+  return breakTime.elapsedMs + (active ? Math.max(0, Math.min(active.endsAt, at) - active.startsAt) : 0);
+}
+
+export function employeeUnpaidBreakMinutes(shift: Pick<EmployeeAttendanceDay, 'unpaidBreak' | 'unpaidBreakMinutes'>, at: number) {
+  return (shift.unpaidBreakMinutes ?? 0) + (shift.unpaidBreak ? Math.floor(employeeUnpaidBreakElapsed(shift.unpaidBreak, at) / 60_000) : 0);
+}
+
+export type EmployeePresenceMode = 'available' | 'meal' | 'break' | 'unpaid';
 export type EmployeePresence = { mode: EmployeePresenceMode; endsAt?: string };
 
 export type OfficeHours = { start: string; end: string; weekdays: number[] };

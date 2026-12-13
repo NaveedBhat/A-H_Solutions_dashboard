@@ -1,9 +1,11 @@
 import { adminAttendanceMonthly, adminAttendanceToday } from './adminAttendance';
+import { employeeUnpaidBreakMinutes, type EmployeeUnpaidBreak } from '../shared/employeePortal';
 import type { OfficeClockWindow } from '../shared/officeClock';
 import { isLocalDemo } from './environment';
+import { heldSections } from './features';
 import { z } from 'zod';
 import { businessDate, identifier, offerActionSchema, type Employee, type ProjectAssignment, type Staff } from '../shared/domain';
-import { allGovernmentProjectsId, allGovernmentProjectsLabel, governmentAgreementRole, agreementParticulars, agreementRoles, agreementTemplateCollection, designationTemplateSchema, calculatePay, payrollPeriod, attendanceStatuses, attendanceWorkLocations, canCreateModule, canReadModule, isDocumentModule, isFieldLeader, isModule, milestoneSchema, moduleSchemas, type AttendanceWorkLocation, type DesignationTemplate, type ModuleInput, type ModuleKey, type ModuleRecord } from '../shared/modules';
+import { allGovernmentProjectsId, allGovernmentProjectsLabel, governmentAgreementRole, agreementParticulars, agreementRoles, agreementTemplateCollection, designationTemplateSchema, calculatePay, payrollPeriod, attendanceStatuses, attendanceWorkLocations, attendanceElapsedMinutes, canCreateModule, canReadModule, isDocumentModule, isFieldLeader, isModule, milestoneSchema, moduleSchemas, type AttendanceWorkLocation, type DesignationTemplate, type ModuleInput, type ModuleKey, type ModuleRecord } from '../shared/modules';
 import { officialPdf, readUpload } from './archive';
 import { provisionFieldIdentity } from './credentials';
 import { serverPdf, type Env } from './environment';
@@ -35,9 +37,9 @@ function inScope(staff: Staff, projectId: string | undefined, territory?: string
     && (staff.territories === undefined || (territory && staff.territories.includes(territory))));
 }
 
-export async function visibleProjects(db: Database, staff: Staff) {
+export async function visibleProjects(db: Database, staff: Staff, held: readonly string[]) {
   const projects = await Promise.all(staff.projectIds.map(id => projectById(db, id)));
-  return projects.filter(project => project && inScope(staff, project.id, project.input.territory)).map(project => project!.id);
+  return projects.filter(project => project && !held.includes(project.module) && inScope(staff, project.id, project.input.territory)).map(project => project!.id);
 }
 
 async function deterministicId(prefix: string, key: string) {
@@ -71,15 +73,17 @@ function validateAgreement(details: ModuleInput<'agreements'>, project: NonNulla
   if (details.position === 'Project Manager') ensure(details.baseline > 0, 400, 'Enter the project manager baseline.');
 }
 
-async function editedAgreementFields(db: Database, source: ModuleRecord<'agreements'>, fields: unknown) {
+async function editedAgreementFields(db: Database, source: ModuleRecord<'agreements'>, fields: unknown, held: readonly string[]) {
   const input = moduleSchemas.agreements.parse(fields);
   ensure(input.employeeId === source.input.employeeId, 400, 'The linked employee cannot change on this agreement.');
   if (input.projectId === allGovernmentProjectsId) {
+    ensure(!held.includes('government'), 403, 'The selected project register is coming soon.');
     ensure(input.position === governmentAgreementRole, 400, 'Select a government agreement role.');
     return { input, title: input.particulars?.name ?? source.title, projectId: allGovernmentProjectsId, projectTitle: allGovernmentProjectsLabel, territory: undefined };
   }
   const project = await projectById(db, input.projectId);
   ensure(project, 404, 'The selected project was not found.');
+  ensure(!held.includes(project.module), 403, 'The selected project register is coming soon.');
   validateAgreement(input, project);
   return { input, title: input.particulars?.name ?? source.title,
     projectId: project.id, projectTitle: project.title, territory: project.input.territory };
@@ -95,6 +99,9 @@ async function createRecord(request: Request, env: Env, staff: Staff, key: Modul
   const allGovernment = key === 'agreements' && projectId === allGovernmentProjectsId;
   if (allGovernment) ensure((input as ModuleInput<'agreements'>).position === governmentAgreementRole, 400, 'Select a government agreement role.');
   const project = projectId && !allGovernment ? await projectById(db, projectId) : undefined;
+  const held = heldSections(env);
+  ensure(!(project && held.includes(project.module)) && !(allGovernment && held.includes('government')),
+    403, 'The selected project register is coming soon.');
   ensure(inScope(staff, projectId, project?.input.territory), 403, 'Project or territory is outside your assigned scope.');
   ensure(!projectId || project || allGovernment, 404, 'The selected project was not found.');
   const employeeId = 'employeeId' in input ? input.employeeId : undefined;
@@ -154,9 +161,9 @@ async function createRecord(request: Request, env: Env, staff: Staff, key: Modul
   return json(record, 201);
 }
 
-const attendanceClockCollection = 'portalAttendanceClocks';
+export const attendanceClockCollection = 'portalAttendanceClocks';
 const clockTime = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-type AttendanceClock = { recordId: string; endsAt?: number };
+export type AttendanceClock = { recordId: string; endsAt?: number; unpaidBreak?: EmployeeUnpaidBreak };
 
 async function attendanceClock(request: Request, db: Database, staff: Staff, url: URL) {
   ensure(canCreateModule('attendance', staff.role), 403, 'This role cannot record attendance.');
@@ -199,9 +206,12 @@ export async function recordAttendanceClock(db: Database, uid: string, employeeI
       if (onlyIfDue && (end === undefined || now.getTime() < end)) return json({ skipped: true });
       const automatic = end !== undefined && now.getTime() >= end;
       const out = automatic ? new Date(end) : now;
-      const record = { ...existing.data, updatedAt: timestamp, input: moduleSchemas.attendance.parse({
-        ...existing.data.input, checkOut: clockTime.format(out), checkOutDate: businessDate(out),
-      }) };
+      const input = { ...existing.data.input, checkOut: clockTime.format(out), checkOutDate: businessDate(out) };
+      if (shift.data.unpaidBreak) {
+        const minutes = employeeUnpaidBreakMinutes({ unpaidBreak: shift.data.unpaidBreak, unpaidBreakMinutes: input.unpaidBreakMinutes }, out.getTime());
+        input.unpaidBreakMinutes = Math.min(minutes, Math.floor(attendanceElapsedMinutes(input) ?? 0), 1439);
+      }
+      const record = { ...existing.data, updatedAt: timestamp, input: moduleSchemas.attendance.parse(input) };
       delete record.attendanceClockOpen;
       await db.commit([
         { collection: collection('attendance'), id: record.id, updateTime: existing.updateTime, data: record },
@@ -316,7 +326,7 @@ async function updateRecord(request: Request, env: Env, staff: Staff, key: Modul
     ]);
     return json({ removed: true });
   } else if (key === 'performance' && update.action === 'remove-performance') {
-    ensure(canCreateModule(key, staff.role), 403, 'HR or administrator access required.');
+    ensure(staff.role === 'admin', 403, 'Only administrators can remove performance entries.');
     const fields = z.object({ updatedAt: z.string() }).parse(update.fields);
     ensure(existing.data.updatedAt === fields.updatedAt, 409, 'This benchmark has changed. Reopen it and try again.');
     await db.commit([
@@ -432,7 +442,7 @@ export async function moduleApi(request: Request, env: Env, staff: Staff) {
       if (!scoped && !states.length && !filters.project && !filters.from && !filters.to && !attendance && !workLocation && !closed) {
         return json(await db.list<ModuleRecord>(collection(key), url.searchParams.get('cursor'), { search: phrase, position, voided }));
       }
-      const items = scoped ? await db.query<ModuleRecord>(collection(key), 'projectScope', await visibleProjects(db, staff))
+      const items = scoped ? await db.query<ModuleRecord>(collection(key), 'projectScope', await visibleProjects(db, staff, heldSections(env)))
         : await db.find<ModuleRecord>(collection(key), { states, project: filters.project, from: filters.from, to: filters.to, search: phrase, position, voided, attendance, workLocation, closed });
       return json({ next: null, items: items.filter(record => {
         if (key === 'attendance') {
@@ -486,10 +496,11 @@ export async function moduleApi(request: Request, env: Env, staff: Staff) {
     }
     const needEmployees = !isFieldLeader(staff) && (['reports', 'attendance', 'performance', 'agreements', 'payslips', 'experience'].includes(key) ||
       (staff.role === 'admin' && (key === 'projects' || key === 'government')));
-    const scope = staff.role === 'field' ? await visibleProjects(db, staff) : null;
+    const held = heldSections(env);
+    const scope = staff.role === 'field' ? await visibleProjects(db, staff, held) : null;
     const [projects, government, employees, designations] = await Promise.all([
-      scope ? db.query<ModuleRecord<'projects'>>(collection('projects'), 'projectScope', scope) : db.all<ModuleRecord<'projects'>>(collection('projects')),
-      scope ? db.query<ModuleRecord<'government'>>(collection('government'), 'projectScope', scope) : db.all<ModuleRecord<'government'>>(collection('government')),
+      held.includes('projects') ? [] : scope ? db.query<ModuleRecord<'projects'>>(collection('projects'), 'projectScope', scope) : db.all<ModuleRecord<'projects'>>(collection('projects')),
+      held.includes('government') ? [] : scope ? db.query<ModuleRecord<'government'>>(collection('government'), 'projectScope', scope) : db.all<ModuleRecord<'government'>>(collection('government')),
       needEmployees ? db.employeeChoices(employeeCollection, key === 'experience' || key === 'payslips' || key === 'performance' || key === 'attendance' ? key : undefined) : [],
       key === 'agreements' ? db.all<DesignationTemplate>(agreementTemplateCollection) : undefined,
     ]);
@@ -535,7 +546,7 @@ export async function moduleApi(request: Request, env: Env, staff: Staff) {
         ...(source.payroll ? { payroll: source.payroll, attendanceIds: source.attendanceIds ?? [] } : {}),
       };
       return fields === undefined ? replacement
-        : { ...replacement, ...await editedAgreementFields(db, source as ModuleRecord<'agreements'>, fields) };
+        : { ...replacement, ...await editedAgreementFields(db, source as ModuleRecord<'agreements'>, fields, heldSections(env)) };
     }, key === 'agreements');
   }
   if (id && isDocumentModule(key) && operation === 'edit' && request.method === 'POST') {
@@ -551,7 +562,7 @@ export async function moduleApi(request: Request, env: Env, staff: Staff) {
     const data: ModuleRecord = { ...stored.data, input, updatedAt: new Date().toISOString() };
     const guard = [];
     if (key === 'agreements') {
-      Object.assign(data, await editedAgreementFields(db, stored.data as ModuleRecord<'agreements'>, input));
+      Object.assign(data, await editedAgreementFields(db, stored.data as ModuleRecord<'agreements'>, input, heldSections(env)));
     } else if (key === 'payslips') {
       const payslip = moduleSchemas.payslips.parse(input);
       ensure(payslip.period === (stored.data.input as ModuleInput<'payslips'>).period, 400, 'The payroll period cannot change on this draft.');

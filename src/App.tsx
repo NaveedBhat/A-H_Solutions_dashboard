@@ -1,3 +1,4 @@
+import { useConfirmSignOut } from './ConfirmSignOut';
 import { PortalSelect } from './PortalSelect';
 import { AdminProfileCorrections } from './ProfileCorrections';
 import { AdminLeavePage } from './AdminLeavePage';
@@ -17,7 +18,7 @@ import { DocumentRevision, type RevisionAction } from './DocumentRevision';
 import { OfficialLetterhead } from './OfficialLetterhead';
 import { FieldReports } from './FieldReports';
 import { ModuleDocument, ModuleRegister } from './ModuleRegister';
-import { canReadModule, isFieldLeader, isModule, type ModuleRecord } from '../shared/modules';
+import { canReadModule, isModule, type ModuleRecord } from '../shared/modules';
 import { moduleCatalog } from './moduleCatalog';
 import { ComingSoon } from './ComingSoon';
 import { UpdateNotice } from './UpdateNotice';
@@ -33,7 +34,7 @@ import { useDelete } from './DeleteRecord';
 import { ReportButton } from './ReportButton';
 import { Empty, SkeletonTable } from './ui';
 import { roleNames } from '../shared/staffAccess';
-import { LoginRoles } from './LoginRoles';
+import { LoginRoles, type LoginRole } from './LoginRoles';
 
 const StaffAccess = lazy(() => import('./StaffAccess'));
 
@@ -54,7 +55,9 @@ function Brand({ onSignIn = false }: { onSignIn?: boolean }) {
   return <div className="brand"><img src={onSignIn ? "/brand/sign-in-logo.webp" : "/brand/logo-mark.webp"} alt="" width="34" height="34"/><span>A&amp;H Solutions</span></div>;
 }
 
-function Login({ user, message }: { user: User | null; message: string }) {
+function Login({ user, message, messageIsError, selectedRole, onRoleSelect, onAttempt, onSignOut }: {
+  user: User | null; message: string; messageIsError: boolean; selectedRole: LoginRole; onRoleSelect: (role: LoginRole) => void; onAttempt: (role: LoginRole) => void; onSignOut: () => void;
+}) {
   const [error, setError] = useState('');
   const [resetting, setResetting] = useState(false);
   const [passwordVisible, setPasswordVisible] = useState(false);
@@ -72,7 +75,10 @@ function Login({ user, message }: { user: User | null; message: string }) {
       if (resetting) {
         await sendPasswordResetEmail(auth, email);
         setNotice('If this email has an account, you will receive a password setup link.');
-      } else await signInWithEmailAndPassword(auth, email, String(fields.get('password')));
+      } else {
+        onAttempt(selectedRole);
+        await signInWithEmailAndPassword(auth, email, String(fields.get('password')));
+      }
     } catch (failure) {
       if (failure instanceof FirebaseError && failure.code === 'auth/network-request-failed') {
         setError(usesLocalAuth
@@ -103,9 +109,9 @@ function Login({ user, message }: { user: User | null; message: string }) {
     <section className="sign-in-access" aria-labelledby="sign-in-title">
       <div className="login-panel">
         <h2 id="sign-in-title">{resetting ? 'Set or reset your password' : 'Staff sign-in'}</h2>
-        {!user && !resetting && <LoginRoles/>}
+        {!user && !resetting && <LoginRoles selected={selectedRole} onSelect={onRoleSelect}/>}
         {!auth ? <p role="alert" className="error">Firebase sign-in is not configured for this environment.</p> :
-          user ? <><p role={message ? 'alert' : 'status'}>{message || 'Checking staff access…'}</p><button className="button" onClick={() => void signOut(auth!)}>Sign out</button></> :
+          user ? <><p role={message ? 'alert' : 'status'}>{message || 'Checking staff access…'}</p><button className="button" onClick={onSignOut}>Sign out</button></> :
           <form onSubmit={submit}>
             {resetting && <p className="login-help">Enter your work email to request a password setup link.</p>}
             {usesLocalAuth && <p className="login-help">Local preview uses demo accounts. Use your staff account on the live dashboard.</p>}
@@ -121,7 +127,7 @@ function Login({ user, message }: { user: User | null; message: string }) {
                 </button>
               </div>
             </div>}
-            {message && <p role="status" className="login-help">{message}</p>}
+            {message && <p role={messageIsError ? 'alert' : 'status'} className={messageIsError ? 'error' : 'login-help'}>{message}</p>}
             {error && <p role="alert" className="error">{error}</p>}
             {notice && <p role="status">{notice}</p>}
             <button className="button primary" disabled={busy}>{resetting ? 'Send password setup link' : 'Sign in'} <ArrowUpRight size={17} aria-hidden="true"/></button>
@@ -129,6 +135,9 @@ function Login({ user, message }: { user: User | null; message: string }) {
               {resetting ? 'Back to sign-in' : 'Set or reset your password'}
             </button>
           </form>}
+        {!user && !resetting && <div className="login-portal-switch">
+          <a className="text-link" href="/employee">Employee sign-in <ArrowUpRight size={15} aria-hidden="true"/></a>
+        </div>}
       </div>
     </section>
   </main>;
@@ -141,7 +150,10 @@ export function App() {
   const [staff, setStaff] = useState<PortalSession | null>(null);
   const [error, setError] = useState('');
   const [initializing, setInitializing] = useState(Boolean(auth));
-  const [sessionNotice, setSessionNotice] = useState('');
+  const [sessionNotice, setSessionNotice] = useState<{ text: string; isError?: boolean }>();
+  const signOutConfirmation = useConfirmSignOut(() => signOut(auth!));
+  const [selectedRole, setSelectedRole] = useState<LoginRole>('admin');
+  const attemptedRole = useRef<LoginRole | null>(null);
   useEffect(() => {
     if (!auth) return;
     let subscription = 0;
@@ -151,15 +163,25 @@ export function App() {
       setStaff(null);
       setError('');
       setInitializing(false);
-      if (next) setSessionNotice('');
-      if (next) void api<PortalSession>(next, '/session').then(result => {
-        if (version === subscription) setStaff(result);
+      if (next) setSessionNotice(undefined);
+      if (next) void api<PortalSession>(next, '/session').then(async result => {
+        if (version !== subscription) return;
+        const requestedRole = attemptedRole.current;
+        attemptedRole.current = null;
+        // Payroll has an existing Staff sign-in and no dedicated tab.
+        if (requestedRole && result.role !== 'payroll' && result.role !== requestedRole) {
+          const tab = result.role === 'field' ? 'Field Operations' : result.role === 'hr' ? 'HR' : 'Admin';
+          await signOut(auth!);
+          setSessionNotice({ text: `This account uses the ${tab} tab. Select ${tab} and sign in again.`, isError: true });
+          return;
+        }
+        setStaff(result);
       }).catch(async failure => {
         if (version !== subscription) return;
         if (usesLocalAuth && failure instanceof FirebaseError && failure.code === 'auth/invalid-refresh-token') {
           try {
             await signOut(auth!);
-            setSessionNotice('Your local session expired. Sign in again with a demo account.');
+            setSessionNotice({ text: 'Your local session expired. Sign in again with a demo account.' });
           } catch {
             if (version === subscription) setError('Your local session expired. Sign out and sign in again.');
           }
@@ -179,7 +201,11 @@ export function App() {
     </section>
   </main>;
   return <>
-    {user && staff ? <Workspace key={user.uid} user={user} staff={staff}/> : <Login user={user} message={user ? error : sessionNotice}/>}
+    {user && staff ? <Workspace key={user.uid} user={user} staff={staff} onSignOut={signOutConfirmation.open}/>
+      : <Login user={user} message={user ? error : sessionNotice?.text ?? ''} messageIsError={Boolean(sessionNotice?.isError)}
+        selectedRole={selectedRole} onSignOut={signOutConfirmation.open}
+        onRoleSelect={setSelectedRole} onAttempt={role => { attemptedRole.current = role; setSessionNotice(undefined); }}/>}
+    {user && signOutConfirmation.dialog}
     <UpdateNotice/>
   </>;
 }
@@ -192,7 +218,7 @@ function currentSection() {
 /** True when the address asks for the create form, for example #offers?new=1, even on a fresh page load. */
 const asksForNew = (key: string) => currentSection() === key && new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('new') === '1';
 
-function Workspace({ user, staff }: { user: User; staff: PortalSession }) {
+function Workspace({ user, staff, onSignOut }: { user: User; staff: PortalSession; onSignOut: () => void }) {
   const [section, setSection] = useState(currentSection);
   const [sectionQuery, setSectionQuery] = useState(() => window.location.hash.split('?')[1] ?? '');
   const [drawer, setDrawer] = useState(false);
@@ -393,11 +419,11 @@ function Workspace({ user, staff }: { user: User; staff: PortalSession }) {
       <div className="side-top"><Brand/><button className="icon-button drawer-close" aria-label="Close navigation" onClick={() => setDrawer(false)}><X size={19}/></button></div>
       <nav aria-label="Main sections">{groups.filter(group => group.name !== 'Administration' || staff.role === 'admin').map(group => <div className="nav-group" key={group.name}>
         <p>{group.name}</p>
-        {group.links.filter(([key]) => key === 'settings' || key === 'leave-requests' || key === 'profile-corrections' ? staff.role === 'admin' && staff.employeePortalEnabled : key === 'letterhead' ? ['admin', 'hr'].includes(staff.role) : !isFieldLeader(staff) || key === 'overview' || (isModule(key) && canReadModule(key, staff.role, staff.uid))).map(([key, name, Icon]) => <a href={`#${key}`} key={key} aria-current={key === section ? 'page' : undefined} onClick={() => setDrawer(false)}><Icon size={17}/><span>{name}</span>{held.includes(key) && <span className="soon-tag" title="Coming soon">Soon</span>}</a>)}
+        {group.links.filter(([key]) => key === 'settings' || key === 'leave-requests' || key === 'profile-corrections' ? staff.role === 'admin' && staff.employeePortalEnabled : key === 'letterhead' ? ['admin', 'hr'].includes(staff.role) : staff.role !== 'field' || key === 'overview' || (isModule(key) && canReadModule(key, staff.role, staff.uid))).map(([key, name, Icon]) => <a href={`#${key}`} key={key} aria-current={key === section ? 'page' : undefined} onClick={() => setDrawer(false)}><Icon size={17}/><span>{name}</span>{held.includes(key) && <span className="soon-tag" title="Coming soon">Soon</span>}</a>)}
       </div>)}</nav>
       <section className="sidebar-account" aria-label="Signed-in account">
         <div><strong>{staff.displayName}</strong><small>{roleNames[staff.role]}</small></div>
-        <button className="button sidebar-sign-out" onClick={() => void signOut(auth!)}><LogOut size={14} aria-hidden="true"/> Sign Out</button>
+        <button className="button sidebar-sign-out" onClick={onSignOut}><LogOut size={14} aria-hidden="true"/> Sign Out</button>
       </section>
       <div className="side-footer">A&amp;H <span> / </span>Staff portal</div>
     </aside>
@@ -411,10 +437,10 @@ function Workspace({ user, staff }: { user: User; staff: PortalSession }) {
     <div className="work-area">
       <header className="topbar">
         <div className="location"><img className="mobile-top-logo" src="/brand/logo-mark.webp" alt="" width="28" height="28"/><span>Staff portal</span><span className="slash">/</span><strong>{title}</strong></div>
-        <div className="identity"><div className="initial" aria-hidden="true">{staff.displayName.charAt(0)}</div><div><strong>{staff.displayName}</strong><small>{roleNames[staff.role]}</small></div><button type="button" className="icon-button topbar-sign-out" aria-label="Sign out" onClick={() => void signOut(auth!)}><LogOut size={18} aria-hidden="true"/></button></div>
+        <div className="identity"><div className="initial" aria-hidden="true">{staff.displayName.charAt(0)}</div><div><strong>{staff.displayName}</strong><small>{roleNames[staff.role]}</small></div><button type="button" className="icon-button topbar-sign-out" aria-label="Sign out" onClick={onSignOut}><LogOut size={18} aria-hidden="true"/></button></div>
       </header>
       <main id="main-content" className="content">
-        {section !== 'attendance' && section !== 'overview' && section !== 'projects' && section !== 'employees' && section !== 'offers' && section !== 'agreements' && section !== 'experience' && section !== 'letterhead' && section !== 'payslips' && section !== 'performance' && (section !== 'government' || sectionQuery === 'records=1') && <div className="page-head"><div><p className="eyebrow">HR &amp; Operations</p><h1>{title}</h1></div>
+        {(staff.role !== 'admin' || (section !== 'staff-access' && (!staff.employeePortalEnabled || !['leave-requests', 'profile-corrections'].includes(section)))) && section !== 'attendance' && section !== 'overview' && section !== 'projects' && section !== 'employees' && section !== 'offers' && section !== 'agreements' && section !== 'experience' && section !== 'letterhead' && section !== 'payslips' && section !== 'performance' && (section !== 'government' || sectionQuery === 'records=1') && <div className="page-head"><div><p className="eyebrow">HR &amp; Operations</p><h1>{title}</h1></div>
         </div>}
         {error && <div className="error" role="alert">{error} <button onClick={() => void reload()}>Refresh records</button></div>}
         {section === 'overview' && <Overview user={user} staff={staff} soon={held} offersInReview={review} offersLoading={loading && canRead} onNavigate={hash => { window.location.hash = hash; }}

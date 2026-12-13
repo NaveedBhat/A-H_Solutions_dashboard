@@ -3,8 +3,8 @@ import { attendanceCalendar, calendarSettingWrite } from './attendanceCalendar';
 import { employeeLeave, readLeavePolicy } from './employeeLeave';
 import { nextOfficeCheckIn, upcomingOfficeWindow } from '../shared/officeClock';
 import { attendanceWorkedMinutes, attendanceWorkLocations, type ModuleRecord } from '../shared/modules';
-import { defaultEmployeeBreakPolicy, employeeMealDurations, employeePresenceDurations, type EmployeeBreakPolicy, type EmployeeAttendance, type EmployeeAttendanceDay, type EmployeePresence, type OfficeHours } from '../shared/employeePortal';
-import { recordAttendanceClock } from './modules';
+import { defaultEmployeeBreakPolicy, employeeMealDurations, employeePresenceDurations, employeeUnpaidBreakDurations, employeeUnpaidBreakElapsed, type EmployeeBreakPolicy, type EmployeeAttendance, type EmployeeAttendanceDay, type EmployeePresence, type OfficeHours } from '../shared/employeePortal';
+import { attendanceClockCollection, recordAttendanceClock, type AttendanceClock } from './modules';
 import { heldSections } from './features';
 import { z } from 'zod';
 import { businessDate, identifier, type Employee, type Staff } from '../shared/domain';
@@ -12,7 +12,8 @@ import { employeePasswordSetup } from './credentials';
 import { database, WriteConflict } from './database';
 import { employeeCollection } from './employees';
 import { employeePortalEnabled, type Env } from './environment';
-import { body, HttpError, json } from './http';
+import { officialPdf } from './archive';
+import { body, HttpError, json, noCache } from './http';
 import { audit } from './offers';
 import { authenticatedUid } from './staff';
 
@@ -127,9 +128,9 @@ async function closeDueEmployeeShift(env: Env, employeeId: string) {
 
 export async function closeDueEmployeeShifts(env: Env) {
   if (!employeePortalEnabled(env)) return;
-  const due = await env.DB.prepare(`SELECT id FROM records WHERE collection = 'portalAttendanceClocks'
+  const due = await env.DB.prepare(`SELECT id FROM records WHERE collection = ?
     AND json_extract(snapshot, '$.endsAt') <= ? ORDER BY json_extract(snapshot, '$.endsAt') LIMIT 50`)
-    .bind(Date.now()).all<{ id: string }>();
+    .bind(attendanceClockCollection, Date.now()).all<{ id: string }>();
   const rows = due.results ?? [];
   for (let offset = 0; offset < rows.length; offset += 10) {
     await Promise.all(rows.slice(offset, offset + 10).map(row => closeDueEmployeeShift(env, row.id)));
@@ -166,6 +167,27 @@ export async function employeePortal(request: Request, env: Env, url: URL) {
       if (latest?.data.state !== 'active' || current?.updateTime !== employee.updateTime) throw denied();
     }
   }
+  if (url.pathname.startsWith('/api/employee-portal/documents')) {
+    const archive = await db.issuedDocuments(employee.data.id);
+    const held = heldSections(env);
+    const files = [
+      ...archive.items.map(record => ({ record, kind: 'offers' as const })),
+      ...archive.documents.filter(record => record.module === 'agreements' || record.module === 'payslips')
+        .map(record => ({ record, kind: record.module })),
+    ].filter(({ record, kind }) => record.employee?.id === employee.data.id && record.state === 'issued'
+      && !record.voidedAt && !record.supersededAt && !held.includes(kind));
+    if (url.pathname === '/api/employee-portal/documents') {
+      return json(files.map(({ record, kind }) => ({ id: record.id, kind, issuedAt: record.issuedAt }))
+        .sort((a, b) => (b.issuedAt ?? '').localeCompare(a.issuedAt ?? '')));
+    }
+    const [, , , , kind, id, extra] = url.pathname.split('/');
+    const match = !extra && files.find(file => file.kind === kind && file.record.id === id);
+    if (!match) throw new HttpError(404, 'Document was not found.');
+    const { record } = match;
+    return new Response(await officialPdf(env, record.objectKey, record.checksum), {
+      headers: { ...noCache, 'Content-Type': 'application/pdf', 'Content-Disposition': 'attachment' },
+    });
+  }
   if (!attendance && !presence && !leave && !correction) {
     const { code, name, title, department, manager, project, location, joiningDate, status } = employee.data;
     return json({ code, name, title, department, manager, project, location, joiningDate, status, email: employee.data.email });
@@ -180,24 +202,58 @@ export async function employeePortal(request: Request, env: Env, url: URL) {
   if (leave) return employeeLeave(request, db, employee.data, guard, uid);
   if (presence) {
     const collection = 'portalEmployeePresence';
-    const [stored, configured] = await Promise.all([
-      db.get<EmployeePresence>(collection, uid), db.get<EmployeeBreakPolicy>('portalMeta', breakPolicyId),
+    type StoredPresence = EmployeePresence & { shiftId?: string };
+    const employeeId = employee.data.id;
+    const [stored, configured, shift] = await Promise.all([
+      db.get<StoredPresence>(collection, uid), db.get<EmployeeBreakPolicy>('portalMeta', breakPolicyId),
+      db.get<AttendanceClock>(attendanceClockCollection, employeeId),
     ]);
     const breakPolicy = configured?.data ?? defaultEmployeeBreakPolicy;
+    const now = Date.now();
+    const unpaidBreak = shift?.data.unpaidBreak;
+    const shiftEnd = shift?.data.endsAt ?? Infinity;
+    const unpaidEnd = Math.min(unpaidBreak?.active?.endsAt ?? 0, shiftEnd);
     if (request.method === 'GET') {
       const status = stored?.data;
-      const current = status && ['meal', 'break'].includes(status.mode) && status.endsAt && Date.parse(status.endsAt) > Date.now()
-        ? status : { mode: 'available' };
+      const current = unpaidEnd > now
+        ? { mode: 'unpaid', endsAt: new Date(unpaidEnd).toISOString() }
+        : shift && now < shiftEnd && status?.shiftId === shift.data.recordId &&
+          (status.mode === 'meal' || status.mode === 'break') && status.endsAt && Date.parse(status.endsAt) > now
+          ? { mode: status.mode, endsAt: status.endsAt } : { mode: 'available' };
       return json({ ...current, breakPolicy });
     }
     const command = z.discriminatedUnion('mode', [
       z.object({ mode: z.enum(['available', 'meal']) }).strict(),
       z.object({ mode: z.literal('break'), minutes: z.literal(employeePresenceDurations) }).strict(),
+      z.object({ mode: z.literal('unpaid'), minutes: z.literal(employeeUnpaidBreakDurations) }).strict(),
     ]).parse(await body(request));
+    let nextUnpaid: AttendanceClock['unpaidBreak'] = unpaidBreak?.active ? { elapsedMs: employeeUnpaidBreakElapsed(unpaidBreak, Math.min(now, shiftEnd)) } : undefined;
     const minutes = command.mode === 'meal' ? breakPolicy.mealMinutes : 'minutes' in command ? command.minutes : undefined;
-    const status: EmployeePresence = { mode: command.mode,
-      ...(minutes ? { endsAt: new Date(Date.now() + minutes * 60_000).toISOString() } : {}) };
-    await db.commit([{ collection, id: uid, updateTime: stored?.updateTime, data: status }], guard);
+    let endsAt: number | undefined;
+    if (minutes) {
+      if (heldSections(env).includes('attendance')) throw new HttpError(403, 'Attendance is not available yet.');
+      if (!shift || now >= shiftEnd) throw new HttpError(409, 'Check in before starting a break.');
+      const entry = await db.get<ModuleRecord<'attendance'>>('portal_attendance', shift.data.recordId);
+      if (!entry?.data.attendanceClockOpen || entry.data.input.employeeId !== employeeId) {
+        throw new HttpError(409, 'Check in before starting a break.');
+      }
+      endsAt = Math.min(now + minutes * 60_000, shiftEnd);
+      if (command.mode === 'unpaid') {
+        if (unpaidEnd > now) throw new HttpError(409, 'An unpaid break is already in progress.');
+        nextUnpaid = {
+          elapsedMs: nextUnpaid?.elapsedMs ?? unpaidBreak?.elapsedMs ?? 0,
+          active: { startsAt: Math.max(now, entry.data.input.officeWindow?.startsAt ?? now), endsAt },
+        };
+      }
+    }
+    const status: EmployeePresence = { mode: command.mode, ...(endsAt ? { endsAt: new Date(endsAt).toISOString() } : {}) };
+    await db.commit([
+      { collection, id: uid, updateTime: stored?.updateTime, data: {
+        ...status, ...(endsAt && shift ? { shiftId: shift.data.recordId } : {}),
+      } satisfies StoredPresence },
+      ...(shift && (endsAt || nextUnpaid) ? [{ collection: attendanceClockCollection, id: employeeId, updateTime: shift.updateTime,
+        data: { ...shift.data, ...(nextUnpaid ? { unpaidBreak: nextUnpaid } : {}) } }] : []),
+    ], guard);
     return json({ ...status, breakPolicy });
   }
   if (heldSections(env).includes('attendance')) throw new HttpError(403, 'Attendance is not available yet.');
@@ -236,6 +292,7 @@ export async function employeePortal(request: Request, env: Env, url: URL) {
   const rows = await env.DB.prepare(`SELECT snapshot FROM records WHERE collection = 'portal_attendance' AND attendance_owner = ?
     AND (record_date BETWEEN ? AND ? OR record_date = ? OR json_extract(snapshot, '$.attendanceClockOpen') = 1)
     ORDER BY record_date DESC, sort_at DESC`).bind(employee.data.id, month + '-01', month + '-31', today).all<{ snapshot: string }>();
+  const shift = await db.get<AttendanceClock>(attendanceClockCollection, employee.data.id);
   const days = (rows.results ?? []).map(row => JSON.parse(row.snapshot) as ModuleRecord<'attendance'>)
     .filter(record => !record.localReference && record.input.employeeId === employee.data.id)
     .map((record): EmployeeAttendanceDay => {
@@ -244,7 +301,7 @@ export async function employeePortal(request: Request, env: Env, url: URL) {
         date: record.input.date, status: record.input.attendance, checkIn: record.input.checkIn,
         checkInDate: record.input.checkInDate, officeWindow: record.input.officeWindow, checkOut: record.input.checkOut,
         checkOutDate: record.input.checkOutDate, workLocation: record.input.workLocation, unpaidBreakMinutes: record.input.unpaidBreakMinutes, open: Boolean(record.attendanceClockOpen),
-        minutes,
+        minutes, ...(record.id === shift?.data.recordId && shift.data.unpaidBreak ? { unpaidBreak: shift.data.unpaidBreak } : {}),
         review: record.state === 'accepted' ? 'Approved' : record.state === 'correction' ? 'Correction requested' : 'Pending review',
       };
     });

@@ -540,7 +540,7 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
               <td data-label="Actions"><div className="performance-actions">
                 <button className="button" onClick={() => openRecord(record)}>View</button>
                 {canCreateModule(module, staff.role) && <button className="icon-button" title="Edit performance entry" aria-label={'Edit performance for ' + record.title} onClick={() => startForm('edit', record)} disabled={busy}><Pencil size={15}/></button>}
-                {canCreateModule(module, staff.role) && <button type="button" className="icon-button performance-remove" title="Remove performance entry"
+                {staff.role === 'admin' && <button type="button" className="icon-button performance-remove" title="Remove performance entry"
                   aria-label={'Remove performance for ' + record.title} onClick={() => removePerformance(record)} disabled={busy}><Trash2 size={15}/></button>}
               </div></td>
             </tr>;

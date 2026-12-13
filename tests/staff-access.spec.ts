@@ -24,26 +24,53 @@ test('role tabs are keyboard accessible and staff data loads only in Staff acces
   });
   await page.goto('/');
   const tabs = page.getByRole('tablist', { name: 'Staff roles' });
-  await expect(tabs.getByRole('tab')).toHaveCount(4);
-  await tabs.getByRole('tab', { name: 'Administrator' }).focus();
+  await expect(tabs.getByRole('tab')).toHaveCount(3);
+  await tabs.getByRole('tab', { name: 'Admin', exact: true }).focus();
   await page.keyboard.press('ArrowRight');
-  await expect(tabs.getByRole('tab', { name: 'HR staff', selected: true })).toBeFocused();
+  await expect(tabs.getByRole('tab', { name: 'HR', selected: true })).toBeFocused();
   await expect(page.getByRole('tabpanel')).toContainText('Manage employee records');
   await page.keyboard.press('End');
-  await expect(tabs.getByRole('tab', { name: 'Field staff', selected: true })).toBeFocused();
+  await expect(tabs.getByRole('tab', { name: 'Field Operations', selected: true })).toBeFocused();
   await page.getByRole('button', { name: 'Set or reset your password' }).click();
   await expect(tabs).toHaveCount(0);
   await page.getByRole('button', { name: 'Back to sign-in' }).click();
-  await tabs.getByRole('tab', { name: 'Payroll staff' }).click();
+  async function submit(email: string) {
+    await page.getByLabel('Work email').fill(email);
+    await page.getByLabel('Password', { exact: true }).fill(demoPassword);
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  }
 
-  await page.getByLabel('Work email').fill('admin@example.test');
-  await page.getByLabel('Password', { exact: true }).fill(demoPassword);
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await tabs.getByRole('tab', { name: 'HR', exact: true }).click();
+  await submit('admin@example.test');
+  await expect(page.getByRole('alert')).toContainText('This account uses the Admin tab.');
+  await expect(page.getByRole('alert')).toHaveCSS('color', 'rgb(137, 31, 23)');
+  await expect(page.getByRole('link', { name: 'Staff access' })).toHaveCount(0);
+  await tabs.getByRole('tab', { name: 'Admin', exact: true }).click();
+  await submit('hr@example.test');
+  await expect(page.getByRole('alert')).toContainText('This account uses the HR tab.');
+  await expect(page.getByRole('link', { name: 'Staff access' })).toHaveCount(0);
+  await submit('admin@example.test');
   await expect(page.getByRole('link', { name: 'Staff access' })).toBeVisible();
   expect(reads).toEqual([]);
   await page.getByRole('link', { name: 'Staff access' }).click();
-  await expect(page.getByRole('row', { name: /Portal Admin Administrator Active Your account/ })).toBeVisible();
+  const accounts = page.getByRole('table', { name: 'Staff accounts' });
+  await expect(accounts.getByRole('columnheader').first()).toHaveText('Email');
+  const ownAccount = accounts.getByRole('row').filter({ hasText: 'Your account' });
+  await expect(ownAccount.getByRole('cell').first()).toContainText('admin@example.test');
+  await expect(ownAccount).toContainText('Portal Admin');
+  await expect(accounts.getByText('payroll@example.test')).toHaveCount(0);
+  await page.getByRole('button', { name: /Show local test accounts/ }).click();
+  await expect(accounts.getByText('payroll@example.test')).toBeVisible();
+  await page.getByRole('button', { name: /Hide local test accounts/ }).click();
   expect(reads).toEqual([route]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(ownAccount.getByText('admin@example.test')).toBeVisible();
+  for (const label of ['Email', 'Staff member', 'Role', 'Access', 'Project scope']) {
+    await expect(ownAccount.locator('.staff-mobile-label').filter({ hasText: new RegExp('^' + label + '$') })).toBeVisible();
+  }
+  await expect(ownAccount.locator('.staff-own-account')).toHaveText('Your account');
+  const bounds = await accounts.boundingBox();
+  expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
 });
 
 test('administrators can grant, change, revoke and restore access from the dashboard', async ({ page, request }) => {
@@ -70,11 +97,15 @@ test('administrators can grant, change, revoke and restore access from the dashb
   const response = await created;
   expect(response.status(), await response.text()).toBe(201);
   const person: StaffAccount = await response.json();
+  await page.getByRole('button', { name: /Show local test accounts/ }).click();
   const row = page.getByRole('row', { name: new RegExp(displayName) });
   await expect(row).toContainText('HR staff');
   expect((await request.post(route, {
-    ...admin, data: { email, displayName, role: 'payroll' },
+    ...admin, data: { email, displayName, role: 'hr' },
   })).status()).toBe(409);
+  expect((await request.post(route, {
+    ...admin, data: { email, displayName, role: 'payroll' },
+  })).status()).toBe(400);
 
   const sent = await request.post(authRoute + 'sendOobCode?key=local-emulator', {
     data: { requestType: 'PASSWORD_RESET', email },
@@ -92,31 +123,48 @@ test('administrators can grant, change, revoke and restore access from the dashb
 
   await row.getByRole('button', { name: /Edit access/ }).click();
   await page.getByRole('button', { name: /^Role / }).click();
-  await page.getByRole('option', { name: 'Payroll staff', exact: true }).click();
+  await expect(page.getByRole('option', { name: 'Payroll staff', exact: true })).toHaveCount(0);
+  await page.getByRole('option', { name: 'Field staff', exact: true }).click();
   await page.getByRole('button', { name: 'Save access' }).click();
-  await expect(row).toContainText('Payroll staff');
-  expect((await (await request.get('/api/session', staff)).json()).role).toBe('payroll');
+  await expect(row).toContainText('Field staff');
+  expect((await (await request.get('/api/session', staff)).json()).role).toBe('field');
   expect((await request.post(route + '/' + person.uid, {
     ...admin, data: { previous: { role: 'hr', active: true }, role: 'field', active: true },
   })).status()).toBe(409);
 
-  await row.getByRole('button', { name: /Edit access/ }).click();
-  await page.getByRole('button', { name: /^Access / }).click();
-  await page.getByRole('option', { name: 'Revoked', exact: true }).click();
-  await page.getByRole('button', { name: 'Save access' }).click();
+  await row.getByRole('button', { name: 'Revoke access', exact: true }).click();
+  const revoke = page.getByRole('dialog', { name: 'Revoke access?' });
+  await revoke.getByRole('button', { name: 'Cancel' }).click();
+  expect((await request.get('/api/session', staff)).status()).toBe(200);
+  await row.getByRole('button', { name: 'Revoke access', exact: true }).click();
+  await revoke.getByRole('button', { name: 'Revoke access', exact: true }).click();
   await expect(row).toContainText('Revoked');
   expect((await request.get('/api/session', staff)).status()).toBe(401);
 
-  await row.getByRole('button', { name: /Edit access/ }).click();
-  await page.getByRole('button', { name: /^Access / }).click();
-  await page.getByRole('option', { name: 'Active', exact: true }).click();
-  await page.getByRole('button', { name: 'Save access' }).click();
+  await row.getByRole('button', { name: 'Restore access', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Restore access?' }).getByRole('button', { name: 'Restore access', exact: true }).click();
   await expect(row).toContainText('Active');
+  const restored = await request.get('/api/session', staff);
+  expect(restored.status()).toBe(200);
+  expect(await restored.json()).toMatchObject({ role: 'field', projectIds: [] });
+  const deleteBody = { type: 'staff', id: person.uid };
+  expect((await request.post('/api/delete', { ...hr, data: deleteBody })).status()).toBe(403);
+  expect((await request.post('/api/delete', { ...admin, data: { type: 'staff', id: admin.uid } })).status()).toBe(409);
+  const deleteButton = row.getByRole('button', { name: /Delete staff account/ });
+  const dialog = page.getByRole('dialog', { name: 'Delete permanently?' });
+  await deleteButton.click();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(row).toBeVisible();
   expect((await request.get('/api/session', staff)).status()).toBe(200);
+  await deleteButton.click();
+  await dialog.getByRole('button', { name: 'Delete permanently' }).click();
+  await expect(row).toHaveCount(0);
+  expect((await request.get('/api/session', staff)).status()).toBe(401);
+  expect((await request.post('/api/delete', { ...admin, data: deleteBody })).status()).toBe(404);
   const audit = await request.get('/api/system/audit', admin);
   const { items } = await audit.json();
   expect(items.filter((entry: { recordId: string }) => entry.recordId === person.uid).map((entry: { action: string }) => entry.action))
-    .toEqual(expect.arrayContaining(['grant-staff-access', 'change-staff-role-hr-to-payroll', 'revoke-staff-access', 'restore-staff-access']));
+    .toEqual(expect.arrayContaining(['grant-staff-access', 'change-staff-role-hr-to-field', 'revoke-staff-access', 'restore-staff-access', 'delete-staff']));
 });
 
 test('a concurrent revocation cannot be saved by an administrator who has just lost access', async ({ request }) => {

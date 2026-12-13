@@ -1,7 +1,7 @@
 import { formatEmployeeTime } from './employeeTime';
 import { useEffect, useState } from 'react';
 import { ArrowDownLeft, ArrowUpRight, MapPin } from 'lucide-react';
-import type { EmployeeAttendanceDay } from '../shared/employeePortal';
+import { employeeUnpaidBreakMinutes, type EmployeeAttendanceDay } from '../shared/employeePortal';
 import { businessDate } from '../shared/domain';
 import { attendanceElapsedMinutes } from '../shared/modules';
 
@@ -29,7 +29,7 @@ export function EmployeeCheckoutSummary({ shift, clockSample }: {
   const checkOut = timeFormatter.format(now);
   const checkOutDate = businessDate(now);
   const minutes = attendanceElapsedMinutes({ ...shift, checkOut, checkOutDate });
-  const breakMinutes = shift.unpaidBreakMinutes ?? 0;
+  const breakMinutes = Math.min(employeeUnpaidBreakMinutes(shift, now.getTime()), Math.floor(minutes ?? 0));
   const total = minutes === undefined ? undefined : Math.max(0, minutes - breakMinutes);
   const overnight = shift.date !== checkOutDate;
 

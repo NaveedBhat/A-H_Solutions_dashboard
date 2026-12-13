@@ -13,10 +13,10 @@ type Stored = {
   id: string; state?: string; objectKey?: string; replacesId?: string; replacementId?: string; supersededAt?: string; voidedAt?: string;
   localReference?: boolean; accountUid?: string; attendanceClockOpen?: boolean; updatedAt?: string;
   input?: { period?: string; employeeId?: string };
-  title?: string; name?: string; employee?: { name?: string };
+  title?: string; name?: string; displayName?: string; employee?: { name?: string };
 };
 
-const collectionOf = (type: DeleteType) => type === 'offers' ? 'portalOffers' : type === 'employees' ? 'portalEmployees' : 'portal_' + type;
+const collectionOf = (type: DeleteType) => type === 'offers' ? 'portalOffers' : type === 'employees' ? 'portalEmployees' : type === 'staff' ? 'portalStaff' : 'portal_' + type;
 const documentTypes: readonly DeleteType[] = ['offers', 'agreements', 'payslips', 'experience'];
 const payrollRuns = 'portalPayrollRuns';
 
@@ -113,6 +113,15 @@ export async function deleteApi(request: Request, env: Env, staff: Staff) {
     }
     if (usage.history) throw new HttpError(409, 'This project has linked records or assignment history. Keep the project to preserve those records.');
     guard = db.guardProjectDeletion(id);
+  } else if (type === 'staff') {
+    if (id === staff.uid) throw new HttpError(409, 'Another administrator must delete your own account.');
+    guard = db.statement(`SELECT CASE WHEN EXISTS(
+      SELECT 1 FROM records WHERE collection = 'portalStaff' AND id = ?
+        AND json_extract(snapshot, '$.role') = 'admin' AND json_extract(snapshot, '$.active') = 1
+      ) THEN 1 ELSE json('write-conflict') END`, staff.uid);
+    after.push(db.statement(
+      "DELETE FROM records WHERE collection = 'portal_credentials' AND json_extract(snapshot, '$.accountUid') = ?", id,
+    ));
   } else if (type === 'credentials') {
     if (record.accountUid) {
       if (record.accountUid === staff.uid) throw new HttpError(409, 'You cannot delete your own account.');
@@ -125,7 +134,7 @@ export async function deleteApi(request: Request, env: Env, staff: Staff) {
   }
 
   // The log keeps what was deleted by name, since the record itself is gone.
-  const label = record.name ?? record.title ?? record.employee?.name;
+  const label = record.displayName ?? record.name ?? record.title ?? record.employee?.name;
   writes.push(audit(staff, 'delete-' + type, id, [label, summary.removedRecords ? `${summary.removedRecords} linked records removed` : ''].filter(Boolean).join(' · ')));
   try {
     await db.commit(writes, guard, after);

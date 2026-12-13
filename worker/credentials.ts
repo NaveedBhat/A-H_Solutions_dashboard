@@ -16,6 +16,16 @@ async function accountsApi(env: Env) {
   return { root, headers };
 }
 
+export async function staffIdentityEmails(env: Env, uids: string[]) {
+  const { root, headers } = await accountsApi(env);
+  const response = await fetch(root + ':lookup', {
+    method: 'POST', headers, signal: AbortSignal.timeout(4000), body: JSON.stringify({ localId: uids }),
+  });
+  if (!response.ok) throw new HttpError(503, 'Staff emails could not be loaded.');
+  const { users } = await response.json<{ users?: { localId: string; email?: string }[] }>();
+  return new Map(users?.map(user => [user.localId, user.email]));
+}
+
 export async function findOrCreateStaffIdentity(env: Env, email: string, displayName: string) {
   const { root, headers } = await accountsApi(env);
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(email)));

@@ -1,8 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { User } from 'firebase/auth';
-import { Copy, FilePenLine, Mail } from 'lucide-react';
+import { ClipboardCheck, Copy, FilePenLine, Mail } from 'lucide-react';
 import type { ProfileCorrection } from '../shared/employeePortal';
 import { api } from './client';
+import { shortDate } from './ui';
 
 export function WorkEmail({ email }: { email?: string }) {
   const [feedback, setFeedback] = useState('');
@@ -95,23 +96,41 @@ export function AdminProfileCorrections({ user }: { user: User }) {
   }
 
   const next = page?.next;
-  return <section className="panel office-hours-settings">
-    <header><h2>Profile corrections</h2><p>Check the requested details, update the employee record if needed, then mark the request reviewed.</p></header>
-    {error && <p role="alert">{error} {!page && <button className="button" onClick={() => { setError(''); setRevision(value => value + 1); }}>Retry</button>}</p>}
-    {page?.items.length ? <ul className="employee-leave-list profile-correction-list">{page.items.map(item =>
-      <li key={item.id}>
-        <strong>{item.employeeName} · {item.employeeCode}</strong>
-        <p><time dateTime={item.createdAt}>{item.createdAt.slice(0, 10)}</time> · {item.state === 'pending' ? 'Pending review' : 'Reviewed'}</p>
-        <p>{item.description}</p>
-        {item.state === 'pending' && <button className="button primary" disabled={busy} onClick={() => void run(async () => {
-          const saved = await api<ProfileCorrection>(user, adminEndpoint, { id: item.id });
-          setPage(current => current && { ...current, items: current.items.map(row => row.id === saved.id ? saved : row) });
-        })}>Mark reviewed</button>}
-      </li>
-    )}</ul> : !error && <p>{page ? 'No profile correction requests yet.' : 'Loading requests…'}</p>}
-    {next && <button className="button" disabled={busy} onClick={() => void run(async () => {
-      const result = await api<CorrectionPage>(user, adminEndpoint + '?cursor=' + encodeURIComponent(next));
-      setPage(current => current && { items: [...current.items, ...result.items], next: result.next });
-    })}>Load more</button>}
-  </section>;
+  return <div className="admin-review admin-review-corrections">
+    <header className="admin-review-title">
+      <span className="admin-review-icon" aria-hidden="true"><FilePenLine size={21}/></span>
+      <h1>Profile corrections</h1>
+    </header>
+    {error && <p className="error" role="alert">{error} {!page && <button className="button" onClick={() => { setError(''); setRevision(value => value + 1); }}>Retry</button>}</p>}
+    <section className="panel admin-review-panel" aria-labelledby="correction-queue-title">
+      <header className="admin-review-panel-head">
+        <h2 id="correction-queue-title">Review queue</h2>
+        <p>Update the employee record if needed, then mark the request reviewed.</p>
+      </header>
+      {page?.items.length ? <ul className="admin-review-list">{page.items.map(item =>
+        <li className="admin-review-item" key={item.id}>
+          <div className="admin-review-item-head">
+            <strong>{item.employeeName || item.employeeCode || 'Employee'}</strong>
+            <span className="admin-review-status" data-status={item.state}>{item.state === 'pending' ? 'Pending review' : 'Reviewed'}</span>
+          </div>
+          <div className="admin-review-item-meta">
+            {item.employeeCode && <span>{item.employeeCode}</span>}
+            {Number.isFinite(Date.parse(item.createdAt)) && <time dateTime={item.createdAt}>{shortDate(item.createdAt)}</time>}
+          </div>
+          {item.description && <p className="admin-review-item-note">{item.description}</p>}
+          {item.state === 'pending' && <div className="admin-review-actions"><button className="button admin-review-approve" disabled={busy} onClick={() => void run(async () => {
+            const saved = await api<ProfileCorrection>(user, adminEndpoint, { id: item.id });
+            setPage(current => current && { ...current, items: current.items.map(row => row.id === saved.id ? saved : row) });
+          })}><ClipboardCheck size={16} aria-hidden="true"/> Mark reviewed</button></div>}
+        </li>
+      )}</ul> : page ? <div className="admin-review-empty">
+        <span className="admin-review-icon" aria-hidden="true"><ClipboardCheck size={21}/></span>
+        <strong>No profile correction requests</strong><p>Requests from the Employee Portal will appear here.</p>
+      </div> : !error && <p className="admin-review-loading" role="status">Loading requests…</p>}
+      {next && <button className="button admin-review-more" disabled={busy} onClick={() => void run(async () => {
+        const result = await api<CorrectionPage>(user, adminEndpoint + '?cursor=' + encodeURIComponent(next));
+        setPage(current => current && { items: [...current.items, ...result.items], next: result.next });
+      })}>Load more</button>}
+    </section>
+  </div>;
 }

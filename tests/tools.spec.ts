@@ -26,6 +26,7 @@ test('search covers the whole register, the activity log is admin-only, and back
 
 test('employees can be exported and imported from a spreadsheet', async ({ page }) => {
   await page.goto('/#employees');
+  await page.getByRole('tab', { name: 'HR', exact: true }).click();
   await page.getByLabel('Work email').fill('hr@example.test');
   await page.getByLabel('Password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Sign in' }).click();

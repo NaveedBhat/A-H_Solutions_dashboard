@@ -151,15 +151,16 @@ test('HR sees only permitted dashboard pages and can sign out on mobile', async 
   try {
     await signIn(page, 'hr', '#payslips');
     await expect(page).toHaveURL(/#overview$/);
-    const forbidden = ['payslips', 'credentials', 'staff-access', 'settings', 'audit', 'templates', 'leave-requests', 'profile-corrections'];
+    const forbidden = ['payslips', 'credentials', 'staff-access', 'settings', 'audit', 'templates', 'leave-requests', 'profile-corrections', 'letterhead'];
     for (const key of forbidden) {
       await page.evaluate(section => { window.location.hash = section; }, key);
       await expect(page).toHaveURL(/#overview$/);
     }
+    await expect(page.getByRole('region', { name: 'Quick access' }).getByRole('link', { name: 'Official letterhead', exact: true })).toHaveCount(0);
     await page.getByRole('button', { name: 'Menu', exact: true }).click();
     const navigation = page.getByRole('navigation', { name: 'Main sections' });
     for (const key of forbidden) await expect(navigation.locator(`a[href="#${key}"]`)).toHaveCount(0);
-    for (const key of ['employees', 'offers', 'agreements', 'attendance', 'performance', 'projects', 'reports', 'experience', 'field-survey', 'political-survey-telecaller', 'letterhead']) {
+    for (const key of ['employees', 'offers', 'agreements', 'attendance', 'performance', 'projects', 'reports', 'experience', 'field-survey', 'political-survey-telecaller']) {
       await expect(navigation.locator(`a[href="#${key}"]`)).toBeVisible();
     }
     await navigation.getByRole('link', { name: 'Overview', exact: true }).click();

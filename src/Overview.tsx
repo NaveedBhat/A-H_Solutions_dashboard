@@ -102,7 +102,7 @@ export function Overview({ user, staff, soon, offersInReview, offersLoading, onV
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
 
   const quickGroups = overviewGroups.map(group => ({ title: group.title, links: group.links.filter(link => !hidden(link.key) &&
-    (link.key === 'letterhead' ? people : canReadModule(link.key, staff.role, staff.uid))) })).filter(group => group.links.length);
+    (link.key === 'letterhead' ? staff.role === 'admin' : canReadModule(link.key, staff.role, staff.uid))) })).filter(group => group.links.length);
   const quick = quickGroups.length > 0 && <section className="panel ov-quick" aria-label="Quick access">
     <header className="panel-title"><h2>Quick access</h2></header>
     <div className="ov-quick-body">

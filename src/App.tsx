@@ -215,7 +215,7 @@ function canOpenWorkspaceSection(key: string, staff: PortalSession) {
   if (staff.role === 'admin') return true;
   if (held) return false;
   if (isModule(key)) return canReadModule(key, staff.role, staff.uid);
-  return ['overview', 'employees', 'offers', 'letterhead'].includes(key);
+  return ['overview', 'employees', 'offers'].includes(key);
 }
 
 function currentSection() {
@@ -613,9 +613,8 @@ function Workspace({ user, staff, onSignOut }: { user: User; staff: PortalSessio
             {!loading && !offerSearch && !isOfferQueue && offers.next && <button className="button more" disabled={busy} onClick={() => void loadMore('offers')}>Load more</button>}
           </section>
         </>}
-        {section === 'letterhead' && !isSoon(section) && (['admin', 'hr'].includes(staff.role)
-          ? <OfficialLetterhead key={user.uid} user={user} canStamp={staff.role === 'admin'}/>
-          : <p className="error" role="alert">Official Letterhead is available to administrators and HR.</p>)}
+        {section === 'letterhead' && !isSoon(section) && staff.role === 'admin' &&
+          <OfficialLetterhead key={user.uid} user={user} canStamp/>}
         {section === 'templates' && !isSoon(section) && (staff.role === 'admin' ? <TemplateEditor key={initialTemplateDoc} user={user} initialDoc={initialTemplateDoc}/> : <p role="alert" className="error">Only administrators can change document wording.</p>)}
         {section === 'audit' && !isSoon(section) && (staff.role === 'admin' ? <AuditLog user={user}/> : <p role="alert" className="error">Only administrators can view the activity log.</p>)}
         {section === 'staff-access' && (staff.role === 'admin'

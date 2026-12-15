@@ -1,8 +1,8 @@
 import { formatLongDate } from './agreementFormat';
-import { COMPANY_POLICY_POINTS, HR_COMPANY_POLICY_POINTS, IT_COMPANY_POLICY_POINTS, getAgreementTemplate, type CompanyPolicyItem } from './agreementTerms';
+import { COMPANY_POLICY_POINTS, HR_COMPANY_POLICY_POINTS, IT_COMPANY_POLICY_POINTS, JIOFIBER_RETAINER_POLICY, getAgreementTemplate, type CompanyPolicyItem } from './agreementTerms';
 import { compensationTerms, offerDefaultSections } from './offerTerms';
 import type { Employee } from '../shared/domain';
-import { agreementRoles, type AgreementRole } from '../shared/modules';
+import { agreementRoles, jioFiberRetainerRole, type AgreementRole } from '../shared/modules';
 
 /**
  * The editable wording of every document. Each section is a list of paragraphs. Where an administrator has not changed a
@@ -40,6 +40,8 @@ export const tagHelp: Record<string, string> = {
   recordedPayoutTerms: 'Payout for recorded performance', recordedPayoutNote: 'Payout calculation note',
   governmentRetainerTerms: 'Government monthly retainer terms', governmentRetainerNote: 'Government retainer settlement note',
   payoutNotes: 'Optional compensation notes from the agreement',
+  agreementReference: 'Retainership agreement reference', workMode: 'Retainership work mode',
+  monthlyActivationTarget: 'Monthly target for officially verified activations',
   position: 'Agreement role', issueDate: 'Date on the agreement', endDate: 'Last working day', notes: 'Optional remarks typed on the certificate',
 };
 
@@ -64,6 +66,7 @@ const agreementWordingSections = agreementRoles.flatMap(role => {
     agreementRole: role, employeeName: '', employeeId: '', projectName: '', phone: '', email: '', address: '',
     emergencyContactName: '', emergencyContactNumber: '', bloodGroup: '', salaryAmount: 0, profitSharePercent: 0,
     joiningDate: '2000-01-01', issueDate: '2000-01-01', generatedBy: '', createdAt: '',
+    ...(role === jioFiberRetainerRole ? { salaryNotes: 'Sample engagement note' } : {}),
   }, tag => '{{' + tag + '}}');
   const sections = [
     { part: 'opening', title: 'Opening paragraph', kind: 'paragraphs', defaults: [terms.openingParagraph], required: ['employeeName'] },
@@ -92,9 +95,10 @@ export const templateSections: TemplateSection[] = [
     defaults: ["By signing below, I confirm that I have read and understood the terms and conditions of this Offer Cum Appointment Letter and voluntarily accept the employment offered to me by A&H Solutions. I further confirm that the information provided by me during the recruitment process is true and complete to the best of my knowledge, and I agree to comply with the Company's policies, procedures and applicable employment obligations.",
       'I, {{employeeName}}, confirm my voluntary acceptance of this Offer Cum Appointment Letter and agree to abide by the applicable terms, policies, procedures, and employment obligations of A&H Solutions.'] },
   ...agreementWordingSections,
-  { id: 'agreement.policy.general', doc: 'agreement', title: 'Company policy: general agreements', help: 'Used for sales, project, relationship and government agreements. First line of each item is its bold heading.', kind: 'pairs', agreementRoles: agreementRoles.filter(role => role !== 'Full Stack Web Developer' && role !== 'HR / Talent Acquisition'), tags: agreementTags, required: [], defaults: pairs(COMPANY_POLICY_POINTS) },
+  { id: 'agreement.policy.general', doc: 'agreement', title: 'Company policy: general agreements', help: 'Used for sales, project, relationship and government agreements. First line of each item is its bold heading.', kind: 'pairs', agreementRoles: agreementRoles.filter(role => role !== 'Full Stack Web Developer' && role !== 'HR / Talent Acquisition' && role !== jioFiberRetainerRole), tags: agreementTags, required: [], defaults: pairs(COMPANY_POLICY_POINTS) },
   { id: 'agreement.policy.it', doc: 'agreement', title: 'Company policy: IT / Full Stack agreements', help: 'Used for the Full Stack Web Developer agreement.', kind: 'pairs', agreementRoles: ['Full Stack Web Developer'], tags: agreementTags, required: [], defaults: pairs(IT_COMPANY_POLICY_POINTS) },
   { id: 'agreement.policy.hr', doc: 'agreement', title: 'Company policy: HR / Talent Acquisition agreements', help: 'Used for the HR agreement.', kind: 'pairs', agreementRoles: ['HR / Talent Acquisition'], tags: agreementTags, required: [], defaults: pairs(HR_COMPANY_POLICY_POINTS) },
+  { id: 'agreement.policy.jiofiber', doc: 'agreement', title: 'Company policy for JioFiber retainership', help: 'Confidentiality, verification, and Zero Tolerance Policy terms for the telecalling engagement.', kind: 'pairs', agreementRoles: [jioFiberRetainerRole], tags: agreementTags, required: [], defaults: pairs(JIOFIBER_RETAINER_POLICY) },
   { id: 'agreement.extra', doc: 'agreement', title: 'Extra clauses (added to every agreement)', help: 'Optional. Each item is a bold heading on the first line and its text below. They appear after the pay and payout clauses.', kind: 'pairs', tags: agreementTags, required: [], defaults: [] },
   { id: 'experience.body', doc: 'experience', title: 'Certificate wording', help: 'Conduct remarks can be customized on the certificate form.', kind: 'paragraphs', tags: ['employeeName', 'employeeCode', 'jobTitle', 'department', 'project', 'joiningDate', 'endDate', 'notes'], required: ['employeeName'],
     defaults: [

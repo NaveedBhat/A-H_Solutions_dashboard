@@ -4,7 +4,7 @@ import type { User } from 'firebase/auth';
 import { api } from './client';
 import { buildPdf } from './pdfClient';
 import { sampleAgreement, sampleExperience, sampleOffer } from '../documents/templateSamples';
-import { agreementRoles } from '../shared/modules';
+import { agreementRoles, jioFiberRetainerRole } from '../shared/modules';
 import { changedOnly, tagHelp, templateDocs, templateProblem, templateSections, type TemplateDoc, type TemplateOverrides, type TemplateSection, type TemplateSet } from '../documents/templates';
 import { ReportButton } from './ReportButton';
 
@@ -45,7 +45,8 @@ export function TemplateEditor({ user, initialDoc = 'offer' }: { user: User; ini
 
   if (!data) return <section className="panel"><p className={error ? 'error' : 'empty'} role={error ? 'alert' : 'status'}>{error || 'Loading document wording…'}</p></section>;
   const state = data.states[doc];
-  const sections = templateSections.filter(section => section.doc === doc && (!section.agreementRoles || section.agreementRoles.includes(role)));
+  const fixedRetainership = doc === 'agreement' && role === jioFiberRetainerRole;
+  const sections = fixedRetainership ? [] : templateSections.filter(section => section.doc === doc && (!section.agreementRoles || section.agreementRoles.includes(role)));
   const itemsOf = (section: TemplateSection) => work[section.id] ?? section.defaults;
   const setItems = (section: TemplateSection, items: string[]) => { setWork({ ...work, [section.id]: items }); setDirty(true); setMessage(''); };
   const problem = templateProblem(doc, changedOnly(work));
@@ -114,9 +115,10 @@ export function TemplateEditor({ user, initialDoc = 'offer' }: { user: User; ini
           const chosen = agreementRoles.find(item => item === value);
           if (chosen) { setRole(chosen); setPdf(''); focused.current = null; }
         }}>{agreementRoles.map(item => <option key={item}>{item}</option>)}</PortalSelect></div>}
-      <details className="template-tags"><summary>Tags you can use (click inside a paragraph, then choose one)</summary>
+      {fixedRetainership && <p className="template-note">JioFiber Telecalling Retainership uses the wording from its reference agreement.</p>}
+      {sections.length > 0 && <details className="template-tags"><summary>Tags you can use (click inside a paragraph, then choose one)</summary>
         <div>{[...new Set(sections.flatMap(section => section.tags))].map(tag => <button type="button" className="tag" key={tag} title={tagHelp[tag]} onMouseDown={event => event.preventDefault()} onClick={() => insertTag(tag)}>{`{{${tag}}}`} <small>{tagHelp[tag]}</small></button>)}</div>
-        <p>Tags are replaced with the person's real details when the document is made. Salary figures and payouts are always generated and cannot be typed here.</p></details>
+        <p>Tags are replaced with the person's real details when the document is made. Salary figures and payouts are always generated and cannot be typed here.</p></details>}
 
       {sections.map(section => {
         const items = itemsOf(section);

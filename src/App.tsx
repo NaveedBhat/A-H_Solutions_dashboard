@@ -9,12 +9,14 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEven
 import { FirebaseError } from 'firebase/app';
 import { onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, type User } from 'firebase/auth';
 import { ArrowUpRight, BriefcaseBusiness, CalendarCheck, ChartNoAxesCombined, ChevronDown, ClipboardList, Eye, EyeOff, FileBadge2, FilePenLine, History, FileSignature, FileText, KeyRound, LayoutDashboard, Landmark, LogOut, Menu, Pencil, Plus, Receipt, UserPlus, Search, Settings, ShieldCheck, Trash2, Users, X } from 'lucide-react';
-import { type Employee, type Offer, type OfferAction, type Staff, businessDate, compensationSummary, documentStatus, formatMoney, nextOfferState } from '../shared/domain';
+import { type Employee, type Offer, type OfferAction, type Staff, businessDate, compensationSummary, documentStatus, formatMoney, documentPrimaryAction } from '../shared/domain';
 import { api, auth, request, usesLocalAuth, type PageResult } from './client';
 import { finishIssue, pdfBlob } from './pdfClient';
 import { EmployeeForm } from './EmployeeForm';
+import { PdfPreviewButton } from './PdfPreviewButton';
 import { EmployeeHistory } from './EmployeeHistory';
 import { DocumentRevision, type RevisionAction } from './DocumentRevision';
+import { ScrollablePdfPreview, type PdfPreviewSource } from './ScrollablePdfPreview';
 import { OfficialLetterhead } from './OfficialLetterhead';
 import { FieldReports } from './FieldReports';
 import { ModuleDocument, ModuleRegister } from './ModuleRegister';
@@ -33,14 +35,14 @@ import { Overview, type RecentDocument } from './Overview';
 import { useDelete } from './DeleteRecord';
 import { ReportButton } from './ReportButton';
 import { Empty, SkeletonTable } from './ui';
-import { roleNames } from '../shared/staffAccess';
+import { roleNames, staffPortalRoleError, type StaffPortalRole } from '../shared/staffAccess';
 import { LoginRoles, type LoginRole } from './LoginRoles';
 
 const StaffAccess = lazy(() => import('./StaffAccess'));
 
 const groups = [
   { name: 'Workspace', links: [['overview', 'Overview', LayoutDashboard], ['employees', 'Employees', Users], ['projects', 'Projects', BriefcaseBusiness]] },
-  { name: 'Documents & Pay', links: [['offers', 'Offer letters', FileText], ['agreements', 'Agreements', FileSignature], ['payslips', 'Payslips', Receipt], ['experience', 'Experience letters', FileBadge2], ['letterhead', 'Official Letterhead', FileText]] },
+  { name: 'Documents & Pay', links: [['offers', 'Offer letters', FileText], ['agreements', 'Agreements', FileSignature], ['payslips', 'Payslips', Receipt], ['experience', 'Experience letters', FileBadge2], ['letterhead', 'Official Letterhead', FileText], ['field-survey', 'Field Election Survey Letter', FileText], ['political-survey-telecaller', 'Political Survey Telecaller', FileText]] },
   { name: 'Operations', links: [['government', 'Government projects', Landmark], ['credentials', 'TL / ASM Credentials', KeyRound], ['attendance', 'Daily attendance', CalendarCheck], ['performance', 'Performance tracking', ChartNoAxesCombined], ['reports', 'Jio Fiber & GPay Reports', ClipboardList]] },
   { name: 'Administration', links: [['leave-requests', 'Leave requests', CalendarCheck], ['profile-corrections', 'Profile corrections', FilePenLine], ['settings', 'Settings', Settings], ['staff-access', 'Staff access', ShieldCheck], ['templates', 'Document wording', FilePenLine], ['audit', 'Activity log', History]] },
 ] as const;
@@ -143,7 +145,7 @@ function Login({ user, message, messageIsError, selectedRole, onRoleSelect, onAt
   </main>;
 }
 
-type PortalSession = Staff & { heldSections?: readonly string[]; employeePortalEnabled?: boolean };
+type PortalSession = Staff & { role: StaffPortalRole; heldSections?: readonly string[] };
 
 export function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -168,9 +170,8 @@ export function App() {
         if (version !== subscription) return;
         const requestedRole = attemptedRole.current;
         attemptedRole.current = null;
-        // Payroll has an existing Staff sign-in and no dedicated tab.
-        if (requestedRole && result.role !== 'payroll' && result.role !== requestedRole) {
-          const tab = result.role === 'field' ? 'Field Operations' : result.role === 'hr' ? 'HR' : 'Admin';
+        if (requestedRole && result.role !== requestedRole) {
+          const tab = result.role === 'hr' ? 'HR' : 'Admin';
           await signOut(auth!);
           setSessionNotice({ text: `This account uses the ${tab} tab. Select ${tab} and sign in again.`, isError: true });
           return;
@@ -178,7 +179,11 @@ export function App() {
         setStaff(result);
       }).catch(async failure => {
         if (version !== subscription) return;
-        if (usesLocalAuth && failure instanceof FirebaseError && failure.code === 'auth/invalid-refresh-token') {
+        if (failure instanceof Error && failure.message === staffPortalRoleError) {
+          attemptedRole.current = null;
+          await signOut(auth!);
+          setSessionNotice({ text: staffPortalRoleError, isError: true });
+        } else if (usesLocalAuth && failure instanceof FirebaseError && failure.code === 'auth/invalid-refresh-token') {
           try {
             await signOut(auth!);
             setSessionNotice({ text: 'Your local session expired. Sign in again with a demo account.' });
@@ -210,6 +215,17 @@ export function App() {
   </>;
 }
 
+function canOpenWorkspaceSection(key: string, staff: PortalSession) {
+  const held = (staff.heldSections ?? comingSoon).includes(key);
+  if (key === 'leave-requests' || key === 'profile-corrections') {
+    return staff.role === 'admin' && (held || Boolean(staff.employeePortalEnabled));
+  }
+  if (staff.role === 'admin') return true;
+  if (held) return false;
+  if (isModule(key)) return canReadModule(key, staff.role, staff.uid);
+  return ['overview', 'employees', 'offers', 'letterhead'].includes(key);
+}
+
 function currentSection() {
   const hash = window.location.hash.slice(1).split('?')[0];
   return allLinks.some(([key]) => key === hash) ? hash : 'overview';
@@ -219,13 +235,17 @@ function currentSection() {
 const asksForNew = (key: string) => currentSection() === key && new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('new') === '1';
 
 function Workspace({ user, staff, onSignOut }: { user: User; staff: PortalSession; onSignOut: () => void }) {
-  const [section, setSection] = useState(currentSection);
+  const [section, setSection] = useState(() => {
+    const key = currentSection();
+    return canOpenWorkspaceSection(key, staff) ? key : 'overview';
+  });
   const [sectionQuery, setSectionQuery] = useState(() => window.location.hash.split('?')[1] ?? '');
   const [drawer, setDrawer] = useState(false);
   const [employees, setEmployees] = useState<PageResult<Employee>>({ items: [], next: null });
   const [offers, setOffers] = useState<PageResult<Offer>>({ items: [], next: null });
   const [review, setReview] = useState<Offer[]>([]);
   const [selected, setSelected] = useState<Offer | null>(null);
+  const [offerPreviewOnly, setOfferPreviewOnly] = useState(false);
   const [archived, setArchived] = useState<ModuleRecord | null>(null);
   const [profile, setProfile] = useState<Employee | null>(null);
   const [editEmployee, setEditEmployee] = useState(false);
@@ -248,7 +268,7 @@ function Workspace({ user, staff, onSignOut }: { user: User; staff: PortalSessio
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [pdf, setPdf] = useState<string | null>(null);
+  const [pdf, setPdf] = useState<PdfPreviewSource | null>(null);
   const canRead = staff.role === 'admin' || staff.role === 'hr';
   const held = staff.heldSections ?? comingSoon;
   const isSoon = (key: string) => held.includes(key);
@@ -283,21 +303,23 @@ function Workspace({ user, staff, onSignOut }: { user: User; staff: PortalSessio
         if (!window.confirm('You have unsaved changes to document wording. Leave without saving?')) { window.history.replaceState(null, '', accepted); return; }
         unsavedWording.current = false;
       }
+      const key = currentSection();
+      if (!canOpenWorkspaceSection(key, staff)) window.history.replaceState(null, '', '#overview');
       accepted = window.location.hash;
       const next = currentSection(), nextQuery = window.location.hash.split('?')[1] ?? '';
       const wantsNew = new URLSearchParams(nextQuery).get('new') === '1';
       if (next !== 'offers') setOfferEmployee(null);
       if (next !== 'employees') setOnboardingProjectId('');
-      setSection(next); setSectionQuery(nextQuery); setEditEmployee(false); setQuery(''); setSelected(null); setArchived(null); setProfile(null);
+      setSection(next); setSectionQuery(nextQuery); setEditEmployee(false); setQuery(''); setSelected(null); setOfferPreviewOnly(false); setArchived(null); setProfile(null);
       setCreateEmployee(wantsNew && next === 'employees'); setCreateOffer(wantsNew && next === 'offers'); setDrawer(false);
     };
+    if (!canOpenWorkspaceSection(currentSection(), staff)) update();
     window.addEventListener('hashchange', update);
     return () => window.removeEventListener('hashchange', update);
-  }, []);
+  }, [staff]);
 
   // Fetch the PDF code quietly once the screen is idle, so the first preview opens without a wait.
   useEffect(() => {
-    if (staff.role === 'field') return;
     const timer = window.setTimeout(() => { void import('../documents/offerPdf'); void import('../documents/operationsPdf'); void import('../documents/typefaces'); }, 2500);
     return () => window.clearTimeout(timer);
   }, [staff.role]);
@@ -326,7 +348,7 @@ function Workspace({ user, staff, onSignOut }: { user: User; staff: PortalSessio
     let cancelled = false;
     let url: string | undefined;
     void pdfBlob(user, staff, { kind: 'offers', record: selected }).then(blob => {
-      if (!cancelled) { url = URL.createObjectURL(blob); setPdf(url); }
+      if (!cancelled) { url = URL.createObjectURL(blob); setPdf({ url, blob }); }
     }).catch(failure => { if (!cancelled) setError(failure.message); });
     return () => { cancelled = true; if (url) URL.revokeObjectURL(url); };
   }, [user, staff, selected]);
@@ -358,7 +380,15 @@ function Workspace({ user, staff, onSignOut }: { user: User; staff: PortalSessio
     await run(async () => {
       let updated = await api<Offer>(user, `/offers/${offer.id}/action`, { action: name });
       // The server reserved the issue; the official PDF is built here and uploaded to complete it.
-      if (name === 'issue' && updated.state === 'issuing') updated = await finishIssue<Offer>(user, { kind: 'offers', record: updated });
+      if (updated.state === 'issuing') {
+        try {
+          updated = await finishIssue<Offer>(user, { kind: 'offers', record: updated });
+        } catch (error) {
+          setSelected(updated);
+          await reload();
+          throw error;
+        }
+      }
       setSelected(updated); await reload();
     });
   }
@@ -410,16 +440,18 @@ function Workspace({ user, staff, onSignOut }: { user: User; staff: PortalSessio
       { key: 'offers', label: 'Offer letters', Icon: FileText },
       { key: 'payslips', label: 'Payslips', Icon: Receipt },
       { key: 'projects', label: 'Projects', Icon: BriefcaseBusiness }] as const)
-      .filter(({ key }) => !held.includes(key) && (key === 'offers' ? canRead : canReadModule(key, staff.role, staff.uid))).slice(0, 2),
+      .filter(({ key }) => !held.includes(key) && canOpenWorkspaceSection(key, staff)).slice(0, 2),
   ];
 
   return <div className="workspace">
     <a className="skip-link" href="#main-content">Skip to content</a>
     <aside className={drawer ? 'sidebar open' : 'sidebar'} aria-label="Workspace navigation">
       <div className="side-top"><Brand/><button className="icon-button drawer-close" aria-label="Close navigation" onClick={() => setDrawer(false)}><X size={19}/></button></div>
-      <nav aria-label="Main sections">{groups.filter(group => group.name !== 'Administration' || staff.role === 'admin').map(group => <div className="nav-group" key={group.name}>
+      <nav aria-label="Main sections">{groups.map(group => ({
+        name: group.name, links: group.links.filter(([key]) => canOpenWorkspaceSection(key, staff)),
+      })).filter(group => group.links.length).map(group => <div className="nav-group" key={group.name}>
         <p>{group.name}</p>
-        {group.links.filter(([key]) => key === 'settings' || key === 'leave-requests' || key === 'profile-corrections' ? staff.role === 'admin' && staff.employeePortalEnabled : key === 'letterhead' ? ['admin', 'hr'].includes(staff.role) : staff.role !== 'field' || key === 'overview' || (isModule(key) && canReadModule(key, staff.role, staff.uid))).map(([key, name, Icon]) => <a href={`#${key}`} key={key} aria-current={key === section ? 'page' : undefined} onClick={() => setDrawer(false)}><Icon size={17}/><span>{name}</span>{held.includes(key) && <span className="soon-tag" title="Coming soon">Soon</span>}</a>)}
+        {group.links.map(([key, name, Icon]) => <a href={`#${key}`} key={key} aria-current={key === section ? 'page' : undefined} onClick={() => setDrawer(false)}><Icon size={17}/><span>{name}</span>{held.includes(key) && <span className="soon-tag" title="Coming soon">Soon</span>}</a>)}
       </div>)}</nav>
       <section className="sidebar-account" aria-label="Signed-in account">
         <div><strong>{staff.displayName}</strong><small>{roleNames[staff.role]}</small></div>
@@ -440,7 +472,7 @@ function Workspace({ user, staff, onSignOut }: { user: User; staff: PortalSessio
         <div className="identity"><div className="initial" aria-hidden="true">{staff.displayName.charAt(0)}</div><div><strong>{staff.displayName}</strong><small>{roleNames[staff.role]}</small></div><button type="button" className="icon-button topbar-sign-out" aria-label="Sign out" onClick={onSignOut}><LogOut size={18} aria-hidden="true"/></button></div>
       </header>
       <main id="main-content" className="content">
-        {(staff.role !== 'admin' || (section !== 'staff-access' && (!staff.employeePortalEnabled || !['leave-requests', 'profile-corrections'].includes(section)))) && section !== 'attendance' && section !== 'overview' && section !== 'projects' && section !== 'employees' && section !== 'offers' && section !== 'agreements' && section !== 'experience' && section !== 'letterhead' && section !== 'payslips' && section !== 'performance' && (section !== 'government' || sectionQuery === 'records=1') && <div className="page-head"><div><p className="eyebrow">HR &amp; Operations</p><h1>{title}</h1></div>
+        {(staff.role !== 'admin' || (section !== 'staff-access' && (!staff.employeePortalEnabled || !['leave-requests', 'profile-corrections'].includes(section)))) && section !== 'attendance' && section !== 'overview' && section !== 'projects' && section !== 'employees' && section !== 'offers' && section !== 'agreements' && section !== 'experience' && section !== 'letterhead' && section !== 'field-survey' && section !== 'political-survey-telecaller' && section !== 'payslips' && section !== 'performance' && !(section === 'reports' && !isSoon(section)) && (section !== 'government' || sectionQuery === 'records=1') && <div className="page-head"><div><p className="eyebrow">HR &amp; Operations</p><h1>{title}</h1></div>
         </div>}
         {error && <div className="error" role="alert">{error} <button onClick={() => void reload()}>Refresh records</button></div>}
         {section === 'overview' && <Overview user={user} staff={staff} soon={held} offersInReview={review} offersLoading={loading && canRead} onNavigate={hash => { window.location.hash = hash; }}
@@ -543,7 +575,7 @@ function Workspace({ user, staff, onSignOut }: { user: User; staff: PortalSessio
             <label>Employee{offerEmployee ? <><input type="hidden" name="employeeId" value={offerEmployee.id}/><input readOnly value={offerEmployee.name + ' · ' + offerEmployee.code}/></> : <EmployeePicker user={user} name="employeeId"/>}</label>
             <label>Letter date<input name="letterDate" type="date" required defaultValue={offerEmployee ? offerIssueDate : businessDate()}/></label>
           </div>
-            <div className="actions"><button className="button primary" disabled={busy}>Create draft</button><button type="button" className="button" onClick={() => { setCreateOffer(false); setOfferEmployee(null); }}>Cancel</button></div>
+            <div className="actions"><button className="button primary" disabled={busy}>Save &amp; preview</button><button type="button" className="button" onClick={() => { setCreateOffer(false); setOfferEmployee(null); }}>Cancel</button></div>
           </form>}
           <section aria-label="Offer letter register">
             {loading && !offers.items.length ? <SkeletonTable columns={4}/> : filteredOffers.length > 0 && <div className="offer-card-grid">
@@ -567,7 +599,8 @@ function Workspace({ user, staff, onSignOut }: { user: User; staff: PortalSessio
                       : `₹${formatMoney(compensationSummary(compensation).monthlyFixed)} monthly gross`}</small></dd></div>
                   </dl>
                   <div className="actions">
-                    <button className="button offer-card-open" onClick={() => setSelected(offer)}><FileText size={16}/> Open offer letter</button>
+                    <button className="button offer-card-open" onClick={() => { setError(''); setSelected(offer); }}><FileText size={16}/> Open offer letter</button>
+                    <PdfPreviewButton documentName={employee.name} onClick={() => { setError(''); setOfferPreviewOnly(true); setSelected(offer); }}/>
                     {staff.role === 'admin' && offer.state === 'draft' && !offer.localReference &&
                       <button type="button" className="button" aria-label={'Discard draft offer for ' + employee.name} disabled={busy}
                         onClick={() => del.ask({ type: 'offers', id: offer.id, name: employee.name, discardDraft: true })}><Trash2 size={16} aria-hidden="true"/> Discard</button>}
@@ -589,21 +622,22 @@ function Workspace({ user, staff, onSignOut }: { user: User; staff: PortalSessio
           </section>
         </>}
         {section === 'letterhead' && !isSoon(section) && (['admin', 'hr'].includes(staff.role)
-          ? <OfficialLetterhead userId={user.uid}/>
+          ? <OfficialLetterhead key={user.uid} user={user} canStamp={staff.role === 'admin'}/>
           : <p className="error" role="alert">Official Letterhead is available to administrators and HR.</p>)}
-        {section === 'templates' && (staff.role === 'admin' ? <TemplateEditor key={initialTemplateDoc} user={user} initialDoc={initialTemplateDoc}/> : <p role="alert" className="error">Only administrators can change document wording.</p>)}
-        {section === 'audit' && (staff.role === 'admin' ? <AuditLog user={user}/> : <p role="alert" className="error">Only administrators can view the activity log.</p>)}
+        {section === 'templates' && !isSoon(section) && (staff.role === 'admin' ? <TemplateEditor key={initialTemplateDoc} user={user} initialDoc={initialTemplateDoc}/> : <p role="alert" className="error">Only administrators can change document wording.</p>)}
+        {section === 'audit' && !isSoon(section) && (staff.role === 'admin' ? <AuditLog user={user}/> : <p role="alert" className="error">Only administrators can view the activity log.</p>)}
         {section === 'staff-access' && (staff.role === 'admin'
           ? <Suspense fallback={<SkeletonTable columns={4}/>}><StaffAccess user={user}/></Suspense>
           : <p role="alert" className="error">Only administrators can manage staff access.</p>)}
         {section === 'reports' && !isSoon(section) && canReadModule('reports', staff.role, staff.uid) &&
           <FieldReports key={sectionQuery} user={user} staff={staff} queue={new URLSearchParams(sectionQuery).get('states') ?? ''}/>}
-        {section === 'profile-corrections' && (staff.role === 'admin' && staff.employeePortalEnabled ? <AdminProfileCorrections user={user}/> : <p role="alert">Only administrators can review profile corrections.</p>)}
-        {section === 'leave-requests' && (staff.role === 'admin' && staff.employeePortalEnabled ? <AdminLeavePage user={user}/> : <p role="alert">Only administrators can manage leave.</p>)}
-        {section === 'settings' && (staff.role === 'admin' && staff.employeePortalEnabled ? <EmployeePortalSettings user={user}/> : <p role="alert">Settings are available to administrators when the employee portal is enabled.</p>)}
-        {isModule(section) && section !== 'reports' && !isSoon(section) && <ModuleRegister key={section + sectionQuery} module={section === 'government' && sectionQuery !== 'records=1' && canReadModule('agreements', staff.role) ? 'agreements' : section} governmentOnly={section === 'government' && sectionQuery !== 'records=1' && canReadModule('agreements', staff.role)} user={user} staff={staff} openNewProject={section === 'projects' && new URLSearchParams(sectionQuery).get('new') === '1'} queue={new URLSearchParams(sectionQuery).get('states') ?? ''} agreementHistory={new URLSearchParams(sectionQuery).get('view') === 'voided'}/>}
+        {section === 'profile-corrections' && !isSoon(section) && (staff.role === 'admin' && staff.employeePortalEnabled ? <AdminProfileCorrections user={user}/> : <p role="alert">Only administrators can review profile corrections.</p>)}
+        {section === 'leave-requests' && !isSoon(section) && (staff.role === 'admin' && staff.employeePortalEnabled ? <AdminLeavePage user={user}/> : <p role="alert">Only administrators can manage leave.</p>)}
+        {section === 'settings' && staff.role === 'admin' && <EmployeePortalSettings user={user} employeeAccessEnabled={Boolean(staff.employeePortalEnabled)}/>}
+        {isModule(section) && section !== 'reports' && !isSoon(section) && <ModuleRegister key={section + sectionQuery} templateEditingHeld={isSoon('templates')} module={section === 'government' && sectionQuery !== 'records=1' && canReadModule('agreements', staff.role) ? 'agreements' : section} governmentOnly={section === 'government' && sectionQuery !== 'records=1' && canReadModule('agreements', staff.role)} user={user} staff={staff} openNewProject={section === 'projects' && new URLSearchParams(sectionQuery).get('new') === '1'} queue={new URLSearchParams(sectionQuery).get('states') ?? ''} agreementHistory={new URLSearchParams(sectionQuery).get('view') === 'voided'}/>}
         {archived && <ModuleDocument user={user} staff={staff} record={archived} onClose={() => setArchived(null)}/>}
-        {selected && <DocumentViewer key={selected.id + (selected.voidedAt ?? '')} offer={selected} staff={staff} pdf={pdf} busy={busy} error={error} onClose={() => setSelected(null)} onAction={name => void action(selected, name)}
+        {selected && <DocumentViewer key={selected.id + (selected.voidedAt ?? '')} offer={selected} staff={staff} pdf={pdf} busy={busy} error={error} previewOnly={offerPreviewOnly}
+          onClose={() => { setSelected(null); setOfferPreviewOnly(false); }} onAction={name => void action(selected, name)}
           onDiscardDraft={() => del.ask({ type: 'offers', id: selected.id, name: selected.employee.name, discardDraft: true })} onRevision={(name, reason) => void run(async () => {
           const result = await api<Offer | { discarded: true }>(user, '/offers/' + selected.id + '/revision', { action: name, reason });
           setSelected('discarded' in result ? null : result);
@@ -695,26 +729,34 @@ function EmployeeProfileCard({ user, employee, managePortal, onOpen, onOpenArchi
   </section>;
 }
 
-function DocumentViewer({ offer, staff, pdf, busy, error, onClose, onAction, onDiscardDraft, onRevision }: {
-  offer: Offer; staff: Staff; pdf: string | null; busy: boolean; error: string; onClose: () => void; onAction: (name: OfferAction) => void; onDiscardDraft: () => void; onRevision: (action: RevisionAction, reason: string) => void;
+function DocumentViewer({ offer, staff, pdf, busy, error, previewOnly, onClose, onAction, onDiscardDraft, onRevision }: {
+  offer: Offer; staff: Staff; pdf: PdfPreviewSource | null; busy: boolean; error: string; previewOnly: boolean; onClose: () => void; onAction: (name: OfferAction) => void; onDiscardDraft: () => void; onRevision: (action: RevisionAction, reason: string) => void;
 }) {
   const [dialog, setDialog] = useState<HTMLDialogElement | null>(null);
   useEffect(() => { if (dialog && !dialog.open) dialog.showModal(); }, [dialog]);
-  const actions = [['submit', 'Submit for approval'], ['approve', 'Approve offer'], ['issue', offer.state === 'issuing' ? 'Retry issuance' : 'Issue offer']] as const;
-  return <dialog ref={setDialog} className={`viewer offer-viewer${!pdf && !error ? " offer-viewer-loading" : ""}`} aria-labelledby="offer-preview-title" onClose={onClose} onCancel={event => { event.preventDefault(); onClose(); }}>
+  const action = documentPrimaryAction(offer.state, staff.role);
+  const labels = {
+    submit: 'Submit for approval',
+    issue: offer.state === 'issuing' ? 'Retry issuance' : 'Issue offer',
+    'approve-and-issue': 'Approve & issue',
+    approve: 'Approve offer',
+  };
+  return <dialog ref={setDialog} className={`viewer offer-viewer${previewOnly ? " full-pdf-viewer" : !pdf && !error ? " offer-viewer-loading" : ""}`} aria-labelledby="offer-preview-title" onClose={onClose} onCancel={event => { event.preventDefault(); onClose(); }}>
     <header className="panel-title"><div><h2 id="offer-preview-title">Offer letter · {offer.employee.name}</h2><p>{offer.localReference ? 'Sample' : offer.state === 'issued' ? documentStatus(offer) : offerStatus[offer.state]} · Version {offer.version ?? 1} · {displayDate(offer.letterDate)}</p></div><button className="icon-button" aria-label="Close document" onClick={onClose}><X size={20}/></button></header>
     {error && <p className="error" role="alert">{error}</p>}
-    {pdf ? <iframe src={pdf + '#view=FitH'} title={offer.state === 'issued' ? 'Issued PDF' : 'Draft PDF preview'}/> : !error && <div className="offer-preview-progress" role="status"><span className="offer-preview-spinner" aria-hidden="true"/><span>Loading PDF preview</span></div>}
+    {pdf ? (previewOnly ? <ScrollablePdfPreview blob={pdf.blob}/> : <iframe src={pdf.url + '#view=FitH'} title={offer.state === 'issued' ? 'Issued PDF' : 'Draft PDF preview'}/>) : !error && <div className="offer-preview-progress" role="status"><span className="offer-preview-spinner" aria-hidden="true"/><span>Loading PDF preview</span></div>}
     {(offer.voidReason || offer.revisionReason) && <p className="detail-alert">{offer.voidReason ? 'Void reason' : 'Revision reason'} · {offer.voidReason ?? offer.revisionReason}</p>}
     {pdf && <div className="viewer-bar">
-      {!offer.localReference && staff.role === 'admin' && offer.state === 'draft' && <div className="record-actions">
+      {!previewOnly && !offer.localReference && staff.role === 'admin' && offer.state === 'draft' && <div className="record-actions">
         <button type="button" className="button" disabled={busy} onClick={onDiscardDraft}>Discard</button>
       </div>}
-      {!offer.localReference && (offer.state === 'issued' || offer.state === 'review') && staff.role === 'admin' && <DocumentRevision record={offer} busy={busy} onSubmit={onRevision}/>}
+      {!previewOnly && !offer.localReference && (offer.state === 'issued' || offer.state === 'review') && staff.role === 'admin' && <DocumentRevision record={offer} busy={busy} onSubmit={onRevision}/>}
       <footer className="viewer-footer">
-        <a className="button" href={pdf} download={`AH-Offer-${offer.employee.code}-${offer.id.slice(0, 8)}.pdf`}>Download PDF</a>
-        {!offer.localReference && offer.state !== 'issued' && actions.filter(([name]) => nextOfferState(offer.state, name, staff.role)).map(([name, label]) =>
-          <button className="button primary" key={name} disabled={busy || !pdf} onClick={() => onAction(name)}>{label}</button>)}
+        {previewOnly && <a className="button" href={pdf.url} target="_blank" rel="noopener">Open PDF in new tab</a>}
+        <a className="button" href={pdf.url} download={`AH-Offer-${offer.employee.code}-${offer.id.slice(0, 8)}.pdf`}>Download PDF</a>
+        {!previewOnly && !offer.localReference && action && <button className="button primary" disabled={busy} onClick={() => onAction(action)}>
+          {busy && action !== 'submit' ? 'Issuing…' : labels[action]}
+        </button>}
       </footer>
     </div>}
   </dialog>;

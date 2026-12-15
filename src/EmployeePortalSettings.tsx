@@ -8,7 +8,7 @@ import { OfficeHoursSettings } from './OfficeHoursSettings';
 
 const endpoint = '/break-policy';
 
-export function EmployeePortalSettings({ user }: { user: User }) {
+export function EmployeePortalSettings({ user, employeeAccessEnabled }: { user: User; employeeAccessEnabled: boolean }) {
   const [policy, setPolicy] = useState<EmployeeBreakPolicy>();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -57,9 +57,9 @@ export function EmployeePortalSettings({ user }: { user: User }) {
       {error && <p className="error" role="alert">{error} {!policy &&
         <button type="button" className="button" onClick={() => setAttempt(value => value + 1)}>Retry</button>}</p>}
     </section>
-    <section className="panel office-hours-settings" aria-labelledby="employee-access-heading">
+    {employeeAccessEnabled && <section className="panel office-hours-settings" aria-labelledby="employee-access-heading">
       <header><h2 id="employee-access-heading">Employee access</h2><p>Create invitations and manage portal access from each employee’s profile.</p></header>
       <a className="button" href="#employees">Open employee directory <ArrowUpRight size={15}/></a>
-    </section>
+    </section>}
   </div>;
 }

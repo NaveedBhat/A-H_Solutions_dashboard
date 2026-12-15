@@ -1,5 +1,5 @@
 import type { Employee, Offer } from '../shared/domain';
-import { agreementParticulars, type ModuleInput, type ModuleRecord } from '../shared/modules';
+import { agreementParticulars, jioFiberRetainerRole, jioFiberRetainerDesignation, jioFiberRetainerMonthlyPaise, type ModuleInput, type ModuleRecord } from '../shared/modules';
 
 /** Made-up people used only to preview wording in the template editor. They are never stored. */
 export const sampleEmployee: Employee = {
@@ -44,6 +44,10 @@ const agreementExamples: Record<AgreementRole, {
     code: 'AH-SAMPLE-205', name: 'Mira Joshi', project: 'Regional Recruitment', designation: 'Talent Acquisition Associate',
     department: 'Human Resources', terms: { privateRate: 5_000, governmentRate: 15_000, privateEligibleCount: 8, governmentEligibleCount: 3,
       payoutNotes: 'Submit the monthly candidate report with selection, onboarding and verified attendance records.' },
+  },
+  [jioFiberRetainerRole]: {
+    code: 'AH-SAMPLE-207', name: 'Rina Shah', project: 'JioFiber Telecalling Project', designation: jioFiberRetainerDesignation,
+    department: 'Telecalling', terms: { monthlyBase: jioFiberRetainerMonthlyPaise, monthlyActivationTarget: 390, agreementReference: 'AHS/JF/RET/2026-SAMPLE' },
   },
   'Operation Head (Government Projects)': {
     code: 'AH-SAMPLE-206', name: 'Ishan Mehta', project: 'Public Service Outreach', designation: 'Government Operations Head',

@@ -6,6 +6,8 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { businessDate, formatMoney, type Employee } from '../shared/domain';
 import { attendanceBreakIssue, attendanceElapsedMinutes, attendanceStatuses, attendanceTimeIssue, calculatePay, formatWorkedHours, moduleSchemas } from '../shared/modules';
 import type { DesignationTemplate, DesignationTemplateInput, ModuleKey, ModuleRecord } from '../shared/modules';
+import { isSurveyLetterModule, type SurveyLetterModule } from '../shared/fieldSurvey';
+import { FieldSurveyForm } from './FieldSurveyForm';
 import { AgreementForm, type AgreementEmployee } from './AgreementForm';
 import { initialField, moduleCatalog, type Field } from './moduleCatalog';
 
@@ -64,6 +66,8 @@ type ModuleFormProps = {
 export function ModuleForm({ module, existing, options = noChoices, busy, onSave, onCancel, loadEmployee, createDesignation, governmentOnly, loadBenchmark, attendanceClock, directAttendanceEdit = false }: ModuleFormProps) {
   if (module === 'agreements' && loadEmployee && createDesignation) return <AgreementForm existing={existing as ModuleRecord<'agreements'> | undefined}
     governmentOnly={governmentOnly} options={options} busy={busy} loadEmployee={loadEmployee} createDesignation={createDesignation} onSave={onSave} onCancel={onCancel}/>;
+  if (isSurveyLetterModule(module) && loadEmployee) return <FieldSurveyForm module={module}
+    existing={existing as ModuleRecord<SurveyLetterModule> | undefined} options={options} busy={busy} onSave={onSave} onCancel={onCancel} loadEmployee={loadEmployee}/>;
   if (module === 'payslips') return <PayslipForm existing={existing} options={options} busy={busy} onSave={onSave} onCancel={onCancel}/>;
   if (module === 'credentials') return <CredentialsForm options={options} busy={busy} onSave={onSave}/>;
   if (module === 'attendance') return <AttendanceForm existing={existing as ModuleRecord<'attendance'> | undefined}

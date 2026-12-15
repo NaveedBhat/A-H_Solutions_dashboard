@@ -12,6 +12,11 @@ export const holdableSections = [
   ['attendance', 'Daily attendance', 'Attendance records and corrections'],
   ['performance', 'Performance tracking', 'Targets and achievement by month'],
   ['reports', 'Jio Fiber & GPay Reports', 'JioFiber activations and GPay revisits'],
+  ['political-survey-telecaller', 'Political Survey Telecaller', 'Telecaller engagement letters'],
+  ['leave-requests', 'Leave requests', 'Staff review of employee leave'],
+  ['profile-corrections', 'Profile corrections', 'Staff review of employee profile corrections'],
+  ['templates', 'Document wording', 'Template changes and publishing history'],
+  ['audit', 'Activity log', 'Administrative activity history'],
 ] as const;
 export type HoldableSection = (typeof holdableSections)[number][0];
 export const holdableKeys = holdableSections.map(([key]) => key) as HoldableSection[];

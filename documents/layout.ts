@@ -4,7 +4,7 @@ import type { jsPDF } from 'jspdf';
 export const page = { left: 19, right: 191, width: 172, bottom: 265 };
 export const color = { navy: '#102437', ink: '#263646', muted: '#43566a', line: '#dadddf', wash: '#f2f5f7', gold: '#b18423' };
 
-export function footer(pdf: jsPDF, options: { singleRegistration?: boolean; contactDetails?: boolean } = {}) {
+export function footer(pdf: jsPDF, options: { singleRegistration?: boolean; contactDetails?: boolean; pageText?: (pageNumber: number) => string } = {}) {
   const count = pdf.getNumberOfPages();
   for (let index = 1; index <= count; index++) {
     pdf.setPage(index);
@@ -12,7 +12,7 @@ export function footer(pdf: jsPDF, options: { singleRegistration?: boolean; cont
     pdf.setFont(documentFont(pdf), 'normal').setFontSize(8).setTextColor(color.muted);
     const registration = options.singleRegistration && index !== 1 ? '' : '  |  UDYAM-JK-21-0058875';
     const companyDetails = options.contactDetails ? '+91 9103547706  |  hr@ahsolutions.in  |  ahsolutions.in' : 'A&H Solutions  |  Srinagar';
-    pdf.text(companyDetails + registration, page.left, 282);
+    pdf.text(options.pageText?.(index) ?? (companyDetails + registration), page.left, 282, { maxWidth: options.pageText ? page.width - 23 : undefined });
     pdf.text(`Page ${index} of ${count}`, page.right, 282, { align: 'right' });
   }
 }
@@ -68,27 +68,42 @@ function employeeNameLines(pdf: jsPDF, employee?: string): string[] {
   return employee ? pdf.splitTextToSize(employee, signatureColumnWidth) : [];
 }
 
-export function signatureBlockHeight(pdf: jsPDF, employee?: string) {
-  return Math.max(dateBaseline, signerBaseline + employeeNameLines(pdf, employee).length * 4 + 3) + 2;
+function retainerReferenceLines(pdf: jsPDF, reference: string) {
+  pdf.setFont(documentFont(pdf), 'normal').setFontSize(9);
+  return pdf.splitTextToSize('Ref. No.: ' + reference, signatureColumnWidth) as string[];
 }
 
-export function signatures(pdf: jsPDF, y: number, options: { employee?: string; image?: Uint8Array }) {
+export function signatureBlockHeight(pdf: jsPDF, employee?: string, reference?: string) {
+  const names = employeeNameLines(pdf, reference === undefined ? employee : 'Name: ' + employee);
+  const additionalLines = reference === undefined ? 0 : retainerReferenceLines(pdf, reference).length;
+  return Math.max(dateBaseline, signerBaseline + (names.length + additionalLines) * 4 + 3) + 2;
+}
+
+export function drawCompanyStamp(pdf: jsPDF, stamp: Uint8Array, x: number, y: number, size: number) {
+  const { width, height } = pdf.getImageProperties(stamp);
+  const scale = size / Math.max(width, height);
+  pdf.addImage(stamp, 'PNG', x, y, width * scale, height * scale, 'company-stamp');
+}
+
+export function signatures(pdf: jsPDF, y: number, options: { employee?: string; image?: Uint8Array; stamp?: Uint8Array; retainer?: { issueDate: string; reference: string } }) {
   const x = page.left;
   const lineY = y + 17;
   const signatureX = x + 17;
   const font = documentFont(pdf);
-  const names = employeeNameLines(pdf, options.employee);
+  const { retainer } = options;
+  const names = employeeNameLines(pdf, retainer ? 'Name: ' + options.employee : options.employee);
+  const recipientDetails = retainer ? [...names, ...retainerReferenceLines(pdf, retainer.reference)] : names;
 
   pdf.setFont(font, 'bold').setFontSize(9).setTextColor(color.navy);
   pdf.text('FOR A&H SOLUTIONS', x, y);
   pdf.text('Ahmad Hassan', x, y + signerBaseline);
   pdf.setFont(font, 'normal').setFontSize(9).setTextColor(color.muted);
-  pdf.text('Signature:', x, lineY);
-  pdf.text('Founder & Director / Authorised Signatory', x, y + 29);
-  pdf.text('Date:', x, y + dateBaseline);
+  if (!retainer) pdf.text('Signature:', x, lineY);
+  pdf.text(retainer ? 'Founder & Director, A&H Solutions' : 'Founder & Director / Authorised Signatory', x, y + 29);
+  pdf.text(retainer ? 'Date: ' + retainer.issueDate : 'Date:', x, y + dateBaseline);
   pdf.setDrawColor(color.navy).setLineWidth(.25);
-  pdf.line(signatureX, lineY + 1, x + signatureColumnWidth, lineY + 1);
-  pdf.line(x + 10, y + dateBaseline + 1, x + 56, y + dateBaseline + 1);
+  pdf.line(signatureX, lineY + 1, x + (options.stamp ? 62 : signatureColumnWidth), lineY + 1);
+  if (!retainer) pdf.line(x + 10, y + dateBaseline + 1, x + 56, y + dateBaseline + 1);
 
   if (options.image) {
     const { width, height } = pdf.getImageProperties(options.image);
@@ -97,14 +112,16 @@ export function signatures(pdf: jsPDF, y: number, options: { employee?: string; 
     pdf.addImage(options.image, 'PNG', signatureX + 1, lineY + 1 - drawnHeight, width * scale, drawnHeight);
   }
 
+  if (options.stamp) drawCompanyStamp(pdf, options.stamp, x + 63, y + 2, 20);
+
   if (!names.length) return;
   const employeeX = 113;
   pdf.line(employeeX, lineY + 1, employeeX + signatureColumnWidth, lineY + 1);
   pdf.setFont(font, 'bold').setFontSize(9).setTextColor(color.navy);
-  pdf.text('Employee acceptance', employeeX, y);
+  pdf.text(retainer ? 'RETAINER / EMPLOYEE SIGNATURE' : 'Employee acceptance', employeeX, y);
   pdf.setFont(font, 'normal').setFontSize(9).setTextColor(color.muted);
-  names.forEach((name, index) => pdf.text(name, employeeX, y + signerBaseline + index * 4));
-  const employeeDateY = y + Math.max(dateBaseline, signerBaseline + names.length * 4 + 3);
+  recipientDetails.forEach((detail, index) => pdf.text(detail, employeeX, y + signerBaseline + index * 4));
+  const employeeDateY = y + Math.max(dateBaseline, signerBaseline + recipientDetails.length * 4 + 3);
   pdf.text('Date:', employeeX, employeeDateY);
   pdf.line(employeeX + 10, employeeDateY + 1, employeeX + 56, employeeDateY + 1);
 }

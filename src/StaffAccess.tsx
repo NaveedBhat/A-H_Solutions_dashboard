@@ -1,42 +1,26 @@
 import { PortalSelect } from './PortalSelect';
 import { useDelete } from './DeleteRecord';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import type { User } from 'firebase/auth';
+import { sendPasswordResetEmail, type User } from 'firebase/auth';
 import { Mail, Pencil, Plus, ShieldCheck, ShieldOff, Trash2, UserRound } from 'lucide-react';
-import { roles, type Role } from '../shared/domain';
-import { roleNames, type StaffAccount, type StaffProject } from '../shared/staffAccess';
-import { api, usesLocalAuth, type PageResult } from './client';
-import { Empty, SkeletonTable, useLoad } from './ui';
+import { roleNames, staffPortalRoles, type StaffAccount, type StaffPortalRole } from '../shared/staffAccess';
+import { api, auth, usesLocalAuth, type PageResult } from './client';
+import { Empty, SkeletonTable } from './ui';
 import { ReportButton } from './ReportButton';
 
 const route = '/staff-access';
-type StaffChange = { role: Role; active: boolean; project?: Pick<StaffProject, 'id' | 'module'> };
+type StaffChange = { role: StaffPortalRole; active: boolean };
 
-function FieldProject({ user, onChange }: { user: User; onChange: (project?: StaffChange['project']) => void }) {
-  const { data, error } = useLoad<StaffProject[]>(user, route + '/projects');
-  if (error) return <p role="alert" className="error">{error}</p>;
-  if (!data) return <p role="status" className="form-hint">Loading available projects…</p>;
-  if (!data.length) return <p className="form-hint">No active projects are available to assign. This account will have no project access.</p>;
-  return <div className="portal-select-field"><span>Project scope</span><PortalSelect label="Project scope" defaultValue="" onChange={value => {
-      const project = data.find(item => `${item.module}/${item.id}` === value);
-      onChange(project && { id: project.id, module: project.module });
-    }}>
-      <option value="">No project access</option>
-      {data.map(item => <option key={`${item.module}/${item.id}`} value={`${item.module}/${item.id}`}>{item.title}</option>)}
-    </PortalSelect></div>;
-}
-
-function AccessForm({ user, account, busy, onCancel, onSave }: {
-  user: User; account?: StaffAccount; busy: boolean; onCancel: () => void;
+function AccessForm({ account, busy, onCancel, onSave }: {
+  account?: StaffAccount; busy: boolean; onCancel: () => void;
   onSave: (fields: StaffChange & { email?: string; displayName?: string }) => void;
 }) {
-  const [role, setRole] = useState<Role>(account?.role ?? 'hr');
-  const [project, setProject] = useState<StaffChange['project']>();
+  const [role, setRole] = useState<StaffPortalRole>(account?.role === 'admin' ? 'admin' : 'hr');
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    const access = { role, active: account ? data.get('active') === 'true' : true, project };
+    const access = { role, active: account ? data.get('active') === 'true' : true };
     onSave(account ? access : { ...access, email: String(data.get('email')), displayName: String(data.get('displayName')) });
   }
 
@@ -47,18 +31,15 @@ function AccessForm({ user, account, busy, onCancel, onSave }: {
         <label>Full name<input name="displayName" required maxLength={120} autoFocus/></label>
         <label>Work email<input name="email" type="email" required maxLength={250}/></label>
       </>}
-      <div className="portal-select-field"><span>Role</span><PortalSelect label="Role" value={role} autoFocus={Boolean(account)} onChange={value => {
-        setRole(value as Role);
-        setProject(undefined);
-      }}>{roles.filter(value => value !== 'payroll' || account?.role === 'payroll').map(value => <option value={value} key={value}>{roleNames[value]}</option>)}</PortalSelect></div>
+      <div className="portal-select-field"><span>Role</span><PortalSelect label="Role" value={role} autoFocus={Boolean(account)} onChange={value => setRole(value === 'admin' ? 'admin' : 'hr')}>
+        {staffPortalRoles.map(value => <option value={value} key={value}>{roleNames[value]}</option>)}</PortalSelect></div>
       {account && <div className="portal-select-field"><span>Access</span><PortalSelect label="Access" name="active" defaultValue={String(account.active)}>
         <option value="true">Active</option><option value="false">Revoked</option>
       </PortalSelect></div>}
-      {role === 'field' && (!account || !account.projectIds.length) && <FieldProject user={user} onChange={setProject}/>}
     </div>
     <p className="form-hint">{account
       ? 'Revoking access blocks the account from the portal. You can restore access later.'
-      : 'Staff can use “Set or reset your password” on the sign-in page to choose a password.'}</p>
+      : 'Granting access sends a password setup link to the work email.'}</p>
     <div className="actions">
       <button className="button primary" disabled={busy}>{busy ? 'Saving…' : account ? 'Save access' : 'Grant access'}</button>
       <button className="button" type="button" disabled={busy} onClick={onCancel}>Cancel</button>
@@ -75,20 +56,19 @@ export default function StaffAccess({ user }: { user: User }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [setupRetry, setSetupRetry] = useState<string | null>(null);
   const deletion = useDelete(user, target => {
+    setSetupRetry(email => page.items.some(account => account.uid === target.id && account.email === email) ? null : email);
     setPage(previous => ({ ...previous, items: previous.items.filter(account => account.uid !== target.id) }));
     setNotice(`Deleted staff access for ${target.name}.`);
   });
   const [showTestAccounts, setShowTestAccounts] = useState(false);
   const demoEmailsByName = new Map(page.items
-    .filter(account => /^(admin|hr|field)@example\.test$/i.test(account.email ?? ''))
+    .filter(account => /^(admin|hr)@example\.test$/i.test(account.email ?? ''))
     .map(account => [account.displayName, account.email]));
   const testAccounts = usesLocalAuth ? page.items.filter(account => account.uid !== user.uid && (
-    /^(?:admin|access|field)-[a-f0-9-]{8,36}@example\.test$/i.test(account.email ?? '')
-    || account.email === 'payroll@example.test'
-    || (!account.email && (demoEmailsByName.has(account.displayName)
-      || account.displayName === 'Sample field leader'
-      || account.displayName === 'Payroll Staff' && account.role === 'payroll'))
+    /^(?:admin|access)-[a-f0-9-]{8,36}@example\.test$/i.test(account.email ?? '')
+    || (!account.email && demoEmailsByName.has(account.displayName))
   )) : [];
   const testAccountIds = new Set(testAccounts.map(account => account.uid));
   const accounts = showTestAccounts ? page.items : page.items.filter(account => !testAccountIds.has(account.uid));
@@ -105,6 +85,25 @@ export default function StaffAccess({ user }: { user: User }) {
     finally { setLoading(false); }
   }, [user]);
   useEffect(() => { void load(); }, [load]);
+
+  async function sendSetupLink(email: string) {
+    try {
+      if (!auth) throw new Error('Staff sign-in is unavailable.');
+      await sendPasswordResetEmail(auth, email);
+      setSetupRetry(pending => pending === email ? null : pending);
+      setNotice(usesLocalAuth
+        ? `Access granted. The local Auth emulator generated a password setup link for ${email}.`
+        : `Access granted. A password setup link was sent to ${email}.`);
+    } catch {
+      setSetupRetry(email);
+    }
+  }
+
+  async function retrySetupLink(email: string) {
+    setSaving(true);
+    try { await sendSetupLink(email); }
+    finally { setSaving(false); }
+  }
 
   async function save(fields: StaffChange & { email?: string; displayName?: string }, target = editing) {
     if (!target || saving) return;
@@ -126,7 +125,10 @@ export default function StaffAccess({ user }: { user: User }) {
       setEditing(null);
       if (pendingAccess) {
         accessDialog.current?.close();
+        if (!account.active) setSetupRetry(email => email === account.email ? null : email);
         setNotice(`${account.active ? 'Restored' : 'Revoked'} access for ${account.displayName}.`);
+      } else if (target === 'new' && account.email) {
+        await sendSetupLink(account.email);
       } else {
         setNotice(target === 'new' ? `Granted access to ${account.displayName}.` : `Saved access for ${account.displayName}.`);
       }
@@ -148,21 +150,27 @@ export default function StaffAccess({ user }: { user: User }) {
       <div className="staff-access-dialog-actions">
         <button type="button" className="button" autoFocus disabled={saving} onClick={() => accessDialog.current?.close()}>Cancel</button>
         <button type="button" className="button primary" disabled={!pendingAccess || saving}
-          onClick={() => { if (pendingAccess) void save({ role: pendingAccess.role, active: !pendingAccess.active }, pendingAccess); }}>
+          onClick={() => { if (pendingAccess) void save({ role: pendingAccess.role === 'admin' ? 'admin' : 'hr', active: !pendingAccess.active }, pendingAccess); }}>
           {saving ? 'Saving…' : pendingAccess?.active ? 'Revoke access' : 'Restore access'}
         </button>
       </div>
     </dialog>
     {error && !pendingAccess && <p className="error" role="alert">{error} <button type="button" disabled={saving || loading}
       onClick={() => { setEditing(null); void load(); }}>Refresh list</button></p>}
+    {setupRetry && <p className="error" role="alert">
+      Access is active for {setupRetry}. The password setup link could not be sent.{' '}
+      <button type="button" disabled={saving || Boolean(editing) || Boolean(pendingAccess)} onClick={() => void retrySetupLink(setupRetry)}>
+        Retry sending setup link
+      </button>
+    </p>}
     {notice && <p className="module-notice" role="status">{notice}</p>}
-    {editing && <AccessForm key={editing === 'new' ? 'new' : editing.uid} user={user} account={editing === 'new' ? undefined : editing}
+    {editing && <AccessForm key={editing === 'new' ? 'new' : editing.uid} account={editing === 'new' ? undefined : editing}
       busy={saving} onCancel={() => { setEditing(null); setError(''); }} onSave={fields => void save(fields)}/>}
     <section className="panel staff-accounts">
       <header className="panel-title">
         <h1>Staff access</h1>
         <div className="actions"><ReportButton user={user} report="staff-access"/>
-          <button type="button" className="button primary" disabled={Boolean(editing) || loading}
+          <button type="button" className="button primary" disabled={Boolean(editing) || loading || saving}
             onClick={() => { setEditing('new'); setNotice(''); }}><Plus size={17}/> Add staff</button></div>
       </header>
       {testAccounts.length > 0 && <div className="staff-test-accounts">
@@ -180,13 +188,10 @@ export default function StaffAccess({ user }: { user: User }) {
             : <strong className="staff-member-card">{account.displayName}</strong>}</td>
           <td role="cell" data-label="Role"><span className="staff-mobile-label" aria-hidden="true">Role</span><span className={`staff-role staff-role-${account.role}`}>{roleNames[account.role]}</span></td>
           <td role="cell" data-label="Access"><span className="staff-mobile-label" aria-hidden="true">Access</span><span className={`status ${account.active ? 'active' : 'inactive'}`}>{account.active ? 'Active' : 'Revoked'}</span></td>
-          <td role="cell" data-label="Project scope"><span className="staff-mobile-label" aria-hidden="true">Project scope</span>{account.role === 'field' ? <>
-            <span>{account.projectIds.length ? `${account.projectIds.length} assigned` : 'Unassigned'}</span>
-            {!!account.territories?.length && <small>{account.territories.join(', ')}</small>}
-          </> : <span className="form-hint">By role</span>}</td>
+          <td role="cell" data-label="Project scope"><span className="staff-mobile-label" aria-hidden="true">Project scope</span><span className="form-hint">By role</span></td>
           <td role="cell" data-label="Actions">{account.uid === user.uid ? <div className="staff-account-actions staff-account-self"><span className="staff-own-account"><UserRound size={14} aria-hidden="true"/> Your account</span></div> :
             <div className="staff-account-actions">
-              <button type="button" className="button staff-edit-access" disabled={Boolean(editing) || loading} aria-label={`Edit access for ${account.displayName}`}
+              <button type="button" className="button staff-edit-access" disabled={Boolean(editing) || loading || saving} aria-label={`Edit access for ${account.displayName}`}
                 onClick={() => { setEditing(account); setNotice(''); }}><Pencil size={14} aria-hidden="true"/> Edit</button>
               <button type="button" className={`button staff-edit-access ${account.active ? 'staff-revoke' : 'staff-restore'}`}
                 aria-label={account.active ? 'Revoke access' : 'Restore access'}
@@ -195,7 +200,7 @@ export default function StaffAccess({ user }: { user: User }) {
                 {account.active ? <ShieldOff size={14} aria-hidden="true"/> : <ShieldCheck size={14} aria-hidden="true"/>}
                 {account.active ? 'Revoke' : 'Restore'}
               </button>
-              <button type="button" className="icon-button delete-action" disabled={Boolean(editing) || loading}
+              <button type="button" className="icon-button delete-action" disabled={Boolean(editing) || loading || saving}
                 title="Delete staff account" aria-label={`Delete staff account for ${account.displayName}`}
                 onClick={() => { setNotice(''); deletion.ask({ type: 'staff', id: account.uid, name: account.displayName }); }}>
                 <Trash2 size={16} aria-hidden="true"/>

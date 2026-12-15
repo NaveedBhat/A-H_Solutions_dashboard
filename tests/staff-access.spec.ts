@@ -24,13 +24,13 @@ test('role tabs are keyboard accessible and staff data loads only in Staff acces
   });
   await page.goto('/');
   const tabs = page.getByRole('tablist', { name: 'Staff roles' });
-  await expect(tabs.getByRole('tab')).toHaveCount(3);
+  await expect(tabs.getByRole('tab')).toHaveText(['Admin', 'HR']);
   await tabs.getByRole('tab', { name: 'Admin', exact: true }).focus();
   await page.keyboard.press('ArrowRight');
   await expect(tabs.getByRole('tab', { name: 'HR', selected: true })).toBeFocused();
   await expect(page.getByRole('tabpanel')).toContainText('Manage employee records');
   await page.keyboard.press('End');
-  await expect(tabs.getByRole('tab', { name: 'Field Operations', selected: true })).toBeFocused();
+  await expect(tabs.getByRole('tab', { name: 'HR', selected: true })).toBeFocused();
   await page.getByRole('button', { name: 'Set or reset your password' }).click();
   await expect(tabs).toHaveCount(0);
   await page.getByRole('button', { name: 'Back to sign-in' }).click();
@@ -49,6 +49,11 @@ test('role tabs are keyboard accessible and staff data loads only in Staff acces
   await submit('hr@example.test');
   await expect(page.getByRole('alert')).toContainText('This account uses the HR tab.');
   await expect(page.getByRole('link', { name: 'Staff access' })).toHaveCount(0);
+  for (const email of ['field@example.test', 'payroll@example.test']) {
+    await submit(email);
+    await expect(page.getByRole('alert')).toContainText('Staff sign-in is available to Admin and HR accounts only.');
+    await expect(page.getByRole('tab', { name: 'Admin', exact: true })).toBeVisible();
+  }
   await submit('admin@example.test');
   await expect(page.getByRole('link', { name: 'Staff access' })).toBeVisible();
   expect(reads).toEqual([]);
@@ -59,9 +64,13 @@ test('role tabs are keyboard accessible and staff data loads only in Staff acces
   await expect(ownAccount.getByRole('cell').first()).toContainText('admin@example.test');
   await expect(ownAccount).toContainText('Portal Admin');
   await expect(accounts.getByText('payroll@example.test')).toHaveCount(0);
-  await page.getByRole('button', { name: /Show local test accounts/ }).click();
-  await expect(accounts.getByText('payroll@example.test')).toBeVisible();
-  await page.getByRole('button', { name: /Hide local test accounts/ }).click();
+  await expect(accounts.getByText('field@example.test')).toHaveCount(0);
+  await expect(accounts.getByText('Field staff', { exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Add staff', exact: true }).click();
+  await page.getByRole('button', { name: /^Role / }).click();
+  await expect(page.getByRole('option')).toHaveText(['Administrator', 'HR staff']);
+  await page.getByRole('option', { name: 'HR staff', exact: true }).click();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   expect(reads).toEqual([route]);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(ownAccount.getByText('admin@example.test')).toBeVisible();
@@ -73,7 +82,7 @@ test('role tabs are keyboard accessible and staff data loads only in Staff acces
   expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
 });
 
-test('administrators can grant, change, revoke and restore access from the dashboard', async ({ page, request }) => {
+test('administrators can grant, change, revoke and restore access from the dashboard', async ({ browser, page, request }) => {
   const email = `access-${randomUUID()}@example.test`;
   const displayName = 'Access test ' + email.slice(7, 15);
   const admin = await token(request, 'admin@example.test');
@@ -93,6 +102,7 @@ test('administrators can grant, change, revoke and restore access from the dashb
   await page.getByRole('textbox', { name: 'Full name' }).fill(displayName);
   await page.getByRole('textbox', { name: 'Work email' }).fill(email);
   const created = page.waitForResponse(response => response.url().endsWith(route) && response.request().method() === 'POST');
+  const setup = page.waitForResponse(response => response.url().includes('/accounts:sendOobCode') && response.request().postDataJSON()?.email === email);
   await page.getByRole('button', { name: 'Grant access', exact: true }).click();
   const response = await created;
   expect(response.status(), await response.text()).toBe(201);
@@ -103,14 +113,16 @@ test('administrators can grant, change, revoke and restore access from the dashb
   expect((await request.post(route, {
     ...admin, data: { email, displayName, role: 'hr' },
   })).status()).toBe(409);
-  expect((await request.post(route, {
-    ...admin, data: { email, displayName, role: 'payroll' },
-  })).status()).toBe(400);
+  for (const role of ['field', 'payroll']) {
+    expect((await request.post(route, {
+      ...admin, data: { email, displayName, role },
+    })).status()).toBe(400);
+  }
 
-  const sent = await request.post(authRoute + 'sendOobCode?key=local-emulator', {
-    data: { requestType: 'PASSWORD_RESET', email },
-  });
+  const sent = await setup;
+  expect(sent.request().postDataJSON()).toMatchObject({ requestType: 'PASSWORD_RESET', email });
   expect(sent.ok()).toBe(true);
+  await expect(page.getByRole('status').filter({ hasText: 'The local Auth emulator generated a password setup link' })).toContainText(email);
   const codes = await request.get(emulator + '/emulator/v1/projects/demo-ah-portal/oobCodes');
   const { oobCodes } = await codes.json();
   const oobCode = oobCodes.find((entry: { email: string }) => entry.email === email).oobCode;
@@ -120,14 +132,29 @@ test('administrators can grant, change, revoke and restore access from the dashb
   expect(reset.ok()).toBe(true);
   const staff = await token(request, email);
   expect((await (await request.get('/api/session', staff)).json()).role).toBe('hr');
+  const newStaffPage = await browser.newPage();
+  try {
+    await newStaffPage.goto('/');
+    await newStaffPage.getByRole('tab', { name: 'HR', exact: true }).click();
+    await newStaffPage.getByLabel('Work email').fill(email);
+    await newStaffPage.getByLabel('Password', { exact: true }).fill(demoPassword);
+    await newStaffPage.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(newStaffPage.getByRole('link', { name: 'Offer letters', exact: true })).toBeVisible();
+    await expect(newStaffPage.getByRole('link', { name: 'Staff access', exact: true })).toHaveCount(0);
+  } finally {
+    await newStaffPage.close();
+  }
 
   await row.getByRole('button', { name: /Edit access/ }).click();
   await page.getByRole('button', { name: /^Role / }).click();
-  await expect(page.getByRole('option', { name: 'Payroll staff', exact: true })).toHaveCount(0);
-  await page.getByRole('option', { name: 'Field staff', exact: true }).click();
+  await expect(page.getByRole('option')).toHaveText(['Administrator', 'HR staff']);
+  expect((await request.post(route + '/' + person.uid, {
+    ...admin, data: { previous: { role: 'hr', active: true }, role: 'field', active: true },
+  })).status()).toBe(400);
+  await page.getByRole('option', { name: 'Administrator', exact: true }).click();
   await page.getByRole('button', { name: 'Save access' }).click();
-  await expect(row).toContainText('Field staff');
-  expect((await (await request.get('/api/session', staff)).json()).role).toBe('field');
+  await expect(row).toContainText('Administrator');
+  expect((await (await request.get('/api/session', staff)).json()).role).toBe('admin');
   expect((await request.post(route + '/' + person.uid, {
     ...admin, data: { previous: { role: 'hr', active: true }, role: 'field', active: true },
   })).status()).toBe(409);
@@ -146,7 +173,7 @@ test('administrators can grant, change, revoke and restore access from the dashb
   await expect(row).toContainText('Active');
   const restored = await request.get('/api/session', staff);
   expect(restored.status()).toBe(200);
-  expect(await restored.json()).toMatchObject({ role: 'field', projectIds: [] });
+  expect(await restored.json()).toMatchObject({ role: 'admin', projectIds: [] });
   const deleteBody = { type: 'staff', id: person.uid };
   expect((await request.post('/api/delete', { ...hr, data: deleteBody })).status()).toBe(403);
   expect((await request.post('/api/delete', { ...admin, data: { type: 'staff', id: admin.uid } })).status()).toBe(409);
@@ -164,7 +191,44 @@ test('administrators can grant, change, revoke and restore access from the dashb
   const audit = await request.get('/api/system/audit', admin);
   const { items } = await audit.json();
   expect(items.filter((entry: { recordId: string }) => entry.recordId === person.uid).map((entry: { action: string }) => entry.action))
-    .toEqual(expect.arrayContaining(['grant-staff-access', 'change-staff-role-hr-to-field', 'revoke-staff-access', 'restore-staff-access', 'delete-staff']));
+    .toEqual(expect.arrayContaining(['grant-staff-access', 'change-staff-role-hr-to-admin', 'revoke-staff-access', 'restore-staff-access', 'delete-staff']));
+});
+
+test('a failed setup link can be retried without creating another staff account', async ({ page, request }) => {
+  const email = `access-${randomUUID()}@example.test`;
+  const admin = await token(request, 'admin@example.test');
+  const setupRoute = '**/accounts:sendOobCode?*';
+  await page.route(setupRoute, intercept => intercept.fulfill({
+    status: 400, json: { error: { message: 'TOO_MANY_ATTEMPTS_TRY_LATER' } },
+  }));
+  await page.goto('/#staff-access');
+  await page.getByLabel('Work email').fill('admin@example.test');
+  await page.getByLabel('Password', { exact: true }).fill(demoPassword);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.getByRole('button', { name: 'Add staff', exact: true }).click();
+  await page.getByLabel('Full name').fill('Access retry test');
+  await page.getByLabel('Work email').fill(email);
+  const created = page.waitForResponse(response => response.url().endsWith(route) && response.request().method() === 'POST');
+  await page.getByRole('button', { name: 'Grant access', exact: true }).click();
+  const response = await created;
+  expect(response.status()).toBe(201);
+  const person: StaffAccount = await response.json();
+  try {
+    const warning = page.getByRole('alert').filter({ hasText: 'The password setup link could not be sent' });
+    await expect(warning).toContainText(`Access is active for ${email}`);
+    await page.unroute(setupRoute);
+    const sent = page.waitForResponse(result => result.url().includes('/accounts:sendOobCode') && result.ok());
+    await warning.getByRole('button', { name: 'Retry sending setup link' }).click();
+    await sent;
+    await expect(warning).toHaveCount(0);
+    await page.getByRole('button', { name: /Show local test accounts/ }).click();
+    const matching = page.getByRole('row').filter({ hasText: email });
+    await expect(matching).toHaveCount(1);
+    await expect(matching).toContainText('Active');
+  } finally {
+    const deleted = await request.post('/api/delete', { ...admin, data: { type: 'staff', id: person.uid } });
+    expect(deleted.ok()).toBe(true);
+  }
 });
 
 test('a concurrent revocation cannot be saved by an administrator who has just lost access', async ({ request }) => {

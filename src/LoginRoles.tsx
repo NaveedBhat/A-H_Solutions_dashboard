@@ -1,11 +1,10 @@
 import { useId, type KeyboardEvent } from 'react';
-const roles = ['admin', 'hr', 'field'] as const;
-export type LoginRole = typeof roles[number];
+import { staffPortalRoles as roles, type StaffPortalRole as LoginRole } from '../shared/staffAccess';
+export type { StaffPortalRole as LoginRole } from '../shared/staffAccess';
 
 const details: Record<LoginRole, { label: string; summary: string }> = {
   admin: { label: 'Admin', summary: 'Manage staff access, review operations, and approve and issue official documents.' },
   hr: { label: 'HR', summary: 'Manage employee records and prepare offers and agreements for approval.' },
-  field: { label: 'Field Operations', summary: 'Team Leaders and Area Sales Managers can view assigned projects and submit field reports.' },
 };
 
 export function LoginRoles({ selected, onSelect }: { selected: LoginRole; onSelect: (role: LoginRole) => void }) {
@@ -35,6 +34,6 @@ export function LoginRoles({ selected, onSelect }: { selected: LoginRole; onSele
     </div>
     {roles.map(role => <p role="tabpanel" key={role} id={`${id}-panel-${role}`} aria-labelledby={`${id}-tab-${role}`}
       hidden={selected !== role} tabIndex={selected === role ? 0 : -1}>{details[role].summary}</p>)}
-    <p className="login-role-note">Sign in with your assigned account. Payroll accounts use this same form.</p>
+    <p className="login-role-note">Sign in with your assigned staff account.</p>
   </div>;
 }

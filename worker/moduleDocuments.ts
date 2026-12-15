@@ -1,4 +1,4 @@
-import { loadDocumentFonts, loadDocumentLogo, loadIssuanceSignature } from './documentBrand';
+import { loadCompanyStamp, loadDocumentFonts, loadDocumentLogo, loadIssuanceSignature } from './documentBrand';
 import { publishedTemplates } from './templates';
 import { renderOperationsPdf } from '../documents/operationsPdf';
 import { nextOfferState, type OfferAction, type OfferState, type Staff } from '../shared/domain';
@@ -12,46 +12,52 @@ import { supersedePrevious } from './documentVersions';
 import { payrollWrite, requirePayrollLock } from './payrollRuns';
 
 export async function modulePdf(env: Env, request: Request, record: ModuleRecord, draft: boolean) {
-  const [logo, signature, fonts] = await Promise.all([
+  const [logo, signature, fonts, stamp, templates] = await Promise.all([
     loadDocumentLogo(env, request.url),
     loadIssuanceSignature(env, draft),
     loadDocumentFonts(env, request.url, record.template),
+    loadCompanyStamp(env, draft),
+    publishedTemplates(database(env)),
   ]);
-  return renderOperationsPdf(record, logo, draft, signature, fonts, await publishedTemplates(database(env)));
+  return renderOperationsPdf(record, logo, draft, signature, fonts, templates, stamp);
 }
 
 export async function applyDocumentAction(env: Env, request: Request, staff: Staff, collection: string, id: string, action: OfferAction, uploaded?: UploadedPdf) {
   const db = database(env);
   let stored = await db.get<ModuleRecord>(collection, id);
   if (!stored) throw new HttpError(404, 'Document record was not found.');
-  const role = stored.data.module === 'payslips' && staff.role === 'payroll' ? 'hr' : staff.role;
-  const next = nextOfferState(stored.data.state as OfferState, action, role);
+  const payroll = stored.data.module === 'payslips';
+  const role = payroll && staff.role === 'payroll' ? 'hr' : staff.role;
+  const next = nextOfferState(stored.data.state as OfferState, action, role, payroll);
   if (!next) throw new HttpError(409, 'That action is unavailable for this role or document state.');
   if (stored.data.state === 'issued') return stored.data;
   const now = new Date().toISOString();
-  const period = stored.data.module === 'payslips' ? (stored.data.input as ModuleInput<'payslips'>).period : undefined;
-  const save = async (record: ModuleRecord, updateTime: string, event: string) => db.commit([
-    { collection, id, updateTime, data: record }, audit(staff, event, id),
-    ...(period && action !== 'issue' ? await payrollWrite(db, period, Boolean(record.replacesId)) : []),
+  const period = payroll ? (stored.data.input as ModuleInput<'payslips'>).period : undefined;
+  const save = async (record: ModuleRecord, updateTime: string, events: string[]) => db.commit([
+    { collection, id, updateTime, data: record }, ...events.map(event => audit(staff, record.module + ':' + event, id)),
+    ...(period && next !== 'issuing' ? await payrollWrite(db, period, Boolean(record.replacesId)) : []),
     ...(record.state === 'issued' ? await supersedePrevious(db, collection, { ...record, state: 'issued' }) : []),
   ]);
 
-  if (action !== 'issue') {
+  if (next !== 'issuing') {
     const update = {
       ...stored.data, state: next, updatedAt: now,
       ...(action === 'approve' ? { reviewedBy: staff.uid, reviewedAt: now } : {}),
     };
-    await save(update, stored.updateTime, stored.data.module + ':' + next);
+    await save(update, stored.updateTime, [next]);
     return update;
   }
   if (!isLocalDemo(env) && env.DOCUMENT_TEMPLATES_APPROVED !== 'true') {
     throw new HttpError(403, 'Official issuance is disabled until these templates are approved for production.');
   }
   if (period) await requirePayrollLock(db, period);
-  if (stored.data.state === 'approved') {
+  const approving = stored.data.state === 'draft' || stored.data.state === 'review';
+  if (stored.data.state !== 'issuing') {
     try {
-      await save({ ...stored.data, state: 'issuing', issuedAt: now, issuedBy: staff.uid, updatedAt: now },
-        stored.updateTime, stored.data.module + ':reserve-issuance');
+      await save({
+        ...stored.data, state: 'issuing', issuedAt: now, issuedBy: staff.uid, updatedAt: now,
+        ...(approving ? { reviewedBy: staff.uid, reviewedAt: now } : {}),
+      }, stored.updateTime, approving ? ['approved', 'reserve-issuance'] : ['reserve-issuance']);
     } catch (error) { if (!(error instanceof WriteConflict)) throw error; }
     stored = await db.get<ModuleRecord>(collection, id);
     if (!stored) throw new HttpError(404, 'Document record was not found.');
@@ -67,7 +73,7 @@ export async function applyDocumentAction(env: Env, request: Request, staff: Sta
   await mirrorPdf(env, objectKey);
   const issued = { ...record, state: 'issued' as const, objectKey, checksum, updatedAt: now };
   try {
-    await save(issued, stored.updateTime, record.module + ':issued');
+    await save(issued, stored.updateTime, ['issued']);
   } catch (error) {
     if (!(error instanceof WriteConflict)) throw error;
     const latest = await db.get<ModuleRecord>(collection, id);

@@ -5,15 +5,17 @@ import { businessDate, employeeSchema, identifier, offerActionSchema, offerDraft
 import { employeePortalEnabled, serverPdf, type Env } from './environment';
 import { database, WriteConflict } from './database';
 import { officialPdf, readUpload } from './archive';
-import { loadIssuanceSignature } from './documentBrand';
+import { loadCompanyStamp, loadIssuanceSignature } from './documentBrand';
 import { applyOfferAction, audit, offerBytes, offersCollection } from './offers';
 import { authenticate } from './staff';
 import { staffAccess } from './staffAccess';
+import { staffPortalRoleError } from '../shared/staffAccess';
 import { canReadModule, documentModules, isFieldLeader, type ModuleKey, type ModuleRecord } from '../shared/modules';
 
 import { body, HttpError, json, noCache } from './http';
 import { moduleApi, visibleProjects } from './modules';
 import { reviseDocument } from './documentVersions';
+import { FieldSurveyOverflow } from '../documents/fieldSurveyPdf';
 import { UnsupportedDocumentText } from '../documents/typefaces';
 import { payrollRun } from './payrollRuns';
 import { deleteApi } from './deletion';
@@ -42,7 +44,10 @@ async function api(request: Request, env: Env) {
   if (systemRoute) return system(request, env, staff, systemRoute[1] ?? '');
   const templateRoute = url.pathname.match(/^\/api\/templates(?:\/(.*))?$/);
   if (templateRoute) return templates(request, env, staff, (templateRoute[1] ?? '').split('/').filter(Boolean));
-  if (url.pathname === '/api/session' && request.method === 'GET') return json({ ...staff, heldSections: heldSections(env), pdfMode: serverPdf(env) ? 'server' : 'browser', employeePortalEnabled: employeePortalEnabled(env) });
+  if (url.pathname === '/api/session' && request.method === 'GET') {
+    if (staff.role !== 'admin' && staff.role !== 'hr') throw new HttpError(403, staffPortalRoleError);
+    return json({ ...staff, heldSections: heldSections(env), pdfMode: serverPdf(env) ? 'server' : 'browser', employeePortalEnabled: employeePortalEnabled(env) });
+  }
   if (url.pathname === '/api/office-hours') return employeeSettingsApi(request, env, staff, 'office-hours');
   if (url.pathname === '/api/break-policy') return employeeSettingsApi(request, env, staff, 'break-policy');
   if (employeePortalEnabled(env) && ['/api/leave-requests', '/api/leave-policy'].includes(url.pathname) && ['GET', 'POST'].includes(request.method)) {
@@ -53,10 +58,10 @@ async function api(request: Request, env: Env) {
   if (employeeAccessRoute) return employeeAccess(request, env, staff, employeeAccessRoute[1]);
   const staffRoute = url.pathname.match(/^\/api\/staff-access(?:\/([^/]+))?$/);
   if (staffRoute) return staffAccess(request, env, staff, staffRoute[1]);
-  if (url.pathname === '/api/brand/signature' && request.method === 'GET') {
+  if (['/api/brand/signature', '/api/brand/stamp'].includes(url.pathname) && request.method === 'GET') {
     if (staff.role !== 'admin') throw new HttpError(403, 'Only administrators can issue official documents.');
-    const png = await loadIssuanceSignature(env, false);
-    if (!png) throw new HttpError(503, 'The company signature is unavailable.');
+    const png = url.pathname === '/api/brand/stamp' ? await loadCompanyStamp(env) : await loadIssuanceSignature(env, false);
+    if (!png) throw new HttpError(503, 'The company signing asset is unavailable.');
     return new Response(png.buffer.slice(png.byteOffset, png.byteOffset + png.byteLength) as ArrayBuffer, { headers: { ...noCache, 'Content-Type': 'image/png' } });
   }
 
@@ -68,6 +73,8 @@ async function api(request: Request, env: Env) {
       { module: 'performance', title: 'Performance reviews pending', states: ['submitted'] },
       { module: 'agreements', title: 'Agreements awaiting action', states: ['review', 'approved', 'issuing'] },
       { module: 'experience', title: 'Experience letters awaiting action', states: ['review', 'approved', 'issuing'] },
+      { module: 'field-survey', title: 'Field survey letters awaiting action', states: ['review', 'approved', 'issuing'] },
+      { module: 'political-survey-telecaller', title: 'Telecaller letters awaiting action', states: ['review', 'approved', 'issuing'] },
     ];
     const db = database(env);
     const held = heldSections(env);
@@ -119,7 +126,7 @@ async function api(request: Request, env: Env) {
     return json(batches.flat().filter(record => !record.voidedAt && !record.supersededAt)
       .sort((a, b) => (b.issuedAt ?? '').localeCompare(a.issuedAt ?? '')).slice(0, 8)
       .map(record => ({ id: record.id, module: 'module' in record ? record.module : 'offers',
-        title: record.employee?.name ?? 'Employee document', issuedAt: record.issuedAt })));
+        title: 'module' in record ? record.title : record.employee.name, issuedAt: record.issuedAt })));
   }
   if (url.pathname === '/api/delete') return deleteApi(request, env, staff);
   if (url.pathname === '/api/export-log' && request.method === 'POST') {
@@ -252,7 +259,7 @@ export default {
     try {
       return await api(request, env);
     } catch (error) {
-      if (error instanceof UnsupportedDocumentText) return json({ error: error.message }, 422);
+      if (error instanceof UnsupportedDocumentText || error instanceof FieldSurveyOverflow) return json({ error: error.message }, 422);
       if (error instanceof HttpError) return json({ error: error.message }, error.status);
       if (error instanceof WriteConflict) return json({ error: 'This record changed. Refresh it and retry.' }, 409);
       if (error instanceof ZodError) {

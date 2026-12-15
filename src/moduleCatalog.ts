@@ -1,4 +1,4 @@
-import { agreementRoles, type ModuleKey, type ModuleRecord } from '../shared/modules';
+import { agreementRoles, jioFiberRetainerRole, type ModuleKey, type ModuleRecord } from '../shared/modules';
 import { businessDate, formatMoney } from '../shared/domain';
 
 export type Field = {
@@ -82,6 +82,7 @@ export const moduleCatalog: Record<ModuleKey, ModuleDisplay> = {
       { ...amount('targetGrossProfit', 'Agreed target override (INR)', 0, ['Relationship Manager']), initial: '', optional: true },
       { ...amount('achievedPerformance', 'Achieved performance (INR, optional)', 0, targetPayoutRoles), initial: '', optional: true },
       { key: 'fallbackProfitPercent', label: 'Fallback profit share above 1× (%)', type: 'number', initial: 15, min: 0, max: 100, roles: ['Project Manager'] },
+      { key: 'monthlyActivationTarget', label: 'Monthly Target (Enter Custom Number)', type: 'number', initial: '', min: 1, optional: true, roles: [jioFiberRetainerRole] },
       { ...notes, key: 'payoutNotes', label: 'Compensation or payout notes' },
       { key: 'recruitmentScope', label: 'Recruitment scope', choices: ['both', 'private', 'government'], roles: ['HR / Talent Acquisition'] },
       amount('privateRate', 'Private placement rate (INR)', 50, ['HR / Talent Acquisition']),
@@ -104,6 +105,22 @@ export const moduleCatalog: Record<ModuleKey, ModuleDisplay> = {
       { ...notes, label: 'Deduction reason' },
     ],
     columns: [{ key: 'period', label: 'Period' }, { key: 'net', label: 'Net pay' }],
+  },
+  'political-survey-telecaller': {
+    title: 'Political Survey Telecaller',
+    description: 'Prepare open-ended project engagement letters with a fixed monthly salary for neutral public opinion and review calling.',
+    create: 'New letter',
+    fields: [amount('stipend', 'Fixed monthly salary', 0)],
+    columns: [{ key: 'reference', label: 'Reference' }, { key: 'position', label: 'Role' },
+      { key: 'startDate', label: 'Start date' }, { key: 'stipend', label: 'Fixed monthly salary' }, { key: 'date', label: 'Issue date' }],
+  },
+  'field-survey': {
+    title: 'Field Election Survey Letter',
+    description: 'Prepare constituency-assigned engagement letters for independent public opinion survey work.',
+    create: 'New letter',
+    fields: [amount('stipend', 'Salary / Stipend', 0)],
+    columns: [{ key: 'reference', label: 'Reference' }, { key: 'position', label: 'Role' }, { key: 'area', label: 'Assigned area' },
+      { key: 'stipend', label: 'Salary / Stipend' }, { key: 'date', label: 'Issue date' }],
   },
   experience: {
     title: 'Experience letters', description: 'Issue formal, signed Experience Certificates on A&H Solutions executive letterhead.',
@@ -137,6 +154,10 @@ export function recordValue(record: ModuleRecord, key: string) {
     const agreement = (record as ModuleRecord<'agreements'>).input;
     if (key === 'employeeCode') return agreement.particulars?.code ?? record.employee?.code ?? '—';
     if (key === 'position' && agreement.customDesignation) return `${agreement.customDesignation} · ${agreement.position}`;
+  }
+  if (record.module === 'field-survey' && key === 'stipend') {
+    const { stipend, paymentBasis } = (record as ModuleRecord<'field-survey'>).input;
+    return '₹' + formatMoney(stipend) + ' · ' + paymentBasis;
   }
   if (key === 'project') return record.projectTitle ?? '—';
   if (key === 'net') return record.payroll ? '₹' + formatMoney(record.payroll.net) : '—';

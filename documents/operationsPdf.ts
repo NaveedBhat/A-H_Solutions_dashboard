@@ -1,10 +1,12 @@
 import { createDocument, documentAmount, documentFont, verifyDocumentText, type DocumentFonts } from './typefaces';
-import { agreementParticulars, type ModuleRecord } from '../shared/modules';
+import { agreementParticulars, jioFiberRetainerRole, jioFiberRetainerDesignation, jioFiberRetainerWorkMode, type ModuleRecord } from '../shared/modules';
 import { COMPANY_POLICY_POINTS, HR_COMPANY_POLICY_POINTS, IT_COMPANY_POLICY_POINTS, getAgreementTemplate } from './agreementTerms';
 import { agreementSection, sectionPairs, sectionText, type TemplateDoc, type TemplateOverrides, type TemplateSet } from './templates';
 import { formatINR, formatLongDate } from './agreementFormat';
 import { drawAgreement, type AgreementPages } from './agreementPdfLayout';
 import { drawLetterhead } from './letterhead';
+import { isSurveyLetterModule, type SurveyLetterModule } from '../shared/fieldSurvey';
+import { renderFieldSurvey } from './fieldSurveyPdf';
 import { details, footer, page as sheet, signatureBlockHeight, signatures, signatureSpacing } from './layout';
 
 type Block = { heading?: string; lines: string[] };
@@ -16,7 +18,8 @@ export function documentContent(record: ModuleRecord, overrides?: TemplateOverri
     const input = (record as ModuleRecord<'agreements'>).input;
     if (!input.particulars && !employee) throw new Error('Agreement is missing its employee particulars.');
     const person = input.particulars ?? agreementParticulars(employee);
-    const designation = input.customDesignation || person.designation;
+    const retainership = input.position === jioFiberRetainerRole;
+    const designation = input.customDesignation || (retainership ? jioFiberRetainerDesignation : person.designation);
     const project = record.projectTitle ?? employee?.project ?? '';
     const government = input.position === 'Operation Head (Government Projects)';
     const wordingValues: Record<string, string> = {};
@@ -38,10 +41,38 @@ export function documentContent(record: ModuleRecord, overrides?: TemplateOverri
       targetMultiplier: input.multiplier, achievedPerformance: input.achievedPerformance === undefined ? undefined : input.achievedPerformance / 100,
       hrProjectScope: input.recruitmentScope,
       hrPrivatePayoutRate: input.privateRate / 100, hrGovPayoutRate: input.governmentRate / 100,
+      agreementReference: input.agreementReference, monthlyActivationTarget: input.monthlyActivationTarget,
       joiningDate: person.joiningDate, issueDate: input.date, generatedBy: record.createdBy, createdAt: record.createdAt,
     }, (tag, value) => { wordingValues[tag] = value; return value; });
     const values = { ...wordingValues, employeeName: person.name, employeeCode: person.code, position: input.position, project,
       joiningDate: formatLongDate(person.joiningDate), issueDate: formatLongDate(input.date) };
+    if (retainership) return {
+      title: terms.documentHeadingLeft + ' — ' + terms.documentHeadingRight,
+      blocks,
+      agreement: {
+        retainership: { reference: input.agreementReference ?? '', issueDate: values.issueDate, notes: input.payoutNotes },
+        name: person.name,
+        subtitle: terms.documentSubtitle,
+        salutation: `Dear ${person.name},`,
+        opening: terms.openingParagraph,
+        roleTerms: terms.page1Clauses.map(clause => ({ heading: clause.title, lines: [clause.body] })),
+        policy: terms.companyPolicyPoints.map(rule => ({ heading: rule.heading, lines: [rule.text] })),
+        particulars: [
+          ['Full Name', person.name], ['Agreement Ref. No.', input.agreementReference ?? ''],
+          ['Contact Number', person.phone], ['Email ID', person.email],
+          ['Date of Joining', values.joiningDate], ['Date of Issue', values.issueDate],
+          ['Project', project], ['Designation', designation],
+        ],
+        fullWidthParticulars: [['Residential Address', person.address]],
+        summary: [
+          ['MONTHLY COMPENSATION', formatINR(input.monthlyBase / 100) + ' / mo'],
+          ['MONTHLY TARGET', (input.monthlyActivationTarget ?? 0).toLocaleString('en-IN') + ' Activations'],
+          ['WORK MODE', jioFiberRetainerWorkMode], ['COUNT AUTHORITY', 'Official Backend Only'],
+        ],
+        settlement: [{ heading: terms.payoutProcessTitle, lines: terms.payoutProcessParagraphs }],
+        acceptance: terms.acknowledgementParagraph,
+      },
+    };
     const policy = terms.companyPolicyPoints === HR_COMPANY_POLICY_POINTS ? 'agreement.policy.hr'
       : terms.companyPolicyPoints === IT_COMPANY_POLICY_POINTS ? 'agreement.policy.it' : 'agreement.policy.general';
     if (terms.companyPolicyPoints !== COMPANY_POLICY_POINTS && policy === 'agreement.policy.general') throw new Error('Unknown company policy list.');
@@ -142,7 +173,10 @@ export function documentContent(record: ModuleRecord, overrides?: TemplateOverri
   return { title: 'Experience & Relieving Certificate', blocks };
 }
 
-export function renderOperationsPdf(record: ModuleRecord, logo: Uint8Array, draft: boolean, signature?: Uint8Array, fonts?: DocumentFonts, templates?: TemplateSet): ArrayBuffer {
+export function renderOperationsPdf(record: ModuleRecord, logo: Uint8Array, draft: boolean, signature?: Uint8Array, fonts?: DocumentFonts, templates?: TemplateSet, stamp?: Uint8Array): ArrayBuffer {
+  if (isSurveyLetterModule(record.module)) {
+    return renderFieldSurvey(record as ModuleRecord<SurveyLetterModule>, logo, draft, signature, fonts, stamp);
+  }
   const doc: TemplateDoc = record.module === 'agreements' ? 'agreement' : 'experience';
   const content = documentContent(record, templates?.overrides[doc]);
   const agreement = record.module === 'agreements' ? (record as ModuleRecord<'agreements'>).input : undefined;
@@ -152,14 +186,14 @@ export function renderOperationsPdf(record: ModuleRecord, logo: Uint8Array, draf
   verifyDocumentText(pdf, [record.employee?.name, record.employee?.title, record.employee?.department, record.projectTitle,
     ...(Object.values(record.input).filter((value): value is string => typeof value === 'string')),
     ...Object.values(agreement?.particulars ?? {}),
-    ...Object.values(templates?.overrides[doc] ?? {}).flat()]);
+    ...Object.values(agreement?.position === jioFiberRetainerRole ? {} : templates?.overrides[doc] ?? {}).flat()]);
   const left = 19, right = 191;
   const lineHeight = 5;
   let y = 0;
   pdf.setProperties({ title: content.title, author: 'A&H Solutions', subject: record.id });
   pdf.setCreationDate(new Date(record.createdAt));
   if (content.agreement) {
-    drawAgreement(pdf, logo, content.title, content.agreement, record.id, draft, signature);
+    drawAgreement(pdf, logo, content.title, content.agreement, record.id, draft, signature, stamp);
     return pdf.output('arraybuffer');
   }
   function page(first = false) {
@@ -272,7 +306,7 @@ export function renderOperationsPdf(record: ModuleRecord, logo: Uint8Array, draf
   }
 
   if (y > signatureLimit) page();
-  signatures(pdf, y + signatureSpacing, { image: draft ? undefined : signature });
+  signatures(pdf, y + signatureSpacing, { image: draft ? undefined : signature, stamp: draft ? undefined : stamp });
   footer(pdf, { contactDetails: record.module === 'experience' });
   return pdf.output('arraybuffer');
 }

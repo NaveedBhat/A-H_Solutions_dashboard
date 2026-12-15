@@ -7,6 +7,7 @@ type Field = [label: string, value: string];
 type Clause = { heading: string; lines: string[] };
 
 export type AgreementPages = {
+  retainership?: { reference: string; issueDate: string; notes?: string };
   name: string;
   subtitle: string;
   salutation?: string;
@@ -26,15 +27,16 @@ const gap = 6;
 const sectionStart = 37.5;
 const sectionBottom = page.bottom + 2;
 
-export function drawAgreement(pdf: jsPDF, logo: Uint8Array, title: string, data: AgreementPages, id: string, draft: boolean, signature?: Uint8Array) {
+export function drawAgreement(pdf: jsPDF, logo: Uint8Array, title: string, data: AgreementPages, id: string, draft: boolean, signature?: Uint8Array, stamp?: Uint8Array) {
   const font = documentFont(pdf);
-  const acceptanceTitle = data.table ? 'Particulars, compensation & acceptance' : 'Particulars, payout & acceptance';
+  const retainer = data.retainership;
+  const acceptanceTitle = retainer ? 'PARTICULARS, COMPENSATION & SIGNATURES' : data.table ? 'Particulars, compensation & acceptance' : 'Particulars, payout & acceptance';
   let y = sectionStart;
   const sample = id.startsWith('sample-');
 
   function start(first: boolean) {
     if (!first) pdf.addPage();
-    drawLetterhead(pdf, logo, { department: 'HUMAN RESOURCES / AGREEMENTS', reference: sample ? id.slice(7).toUpperCase() : 'AH / ' + id.slice(0, 12).toUpperCase(), draft,
+    drawLetterhead(pdf, logo, { department: retainer ? 'Connecting Businesses. Empowering Growth.' : 'HUMAN RESOURCES / AGREEMENTS', reference: retainer ? '' : sample ? id.slice(7).toUpperCase() : 'AH / ' + id.slice(0, 12).toUpperCase(), draft,
       draftLabel: sample ? 'SAMPLE / DRAFT' : undefined });
     y = sectionStart;
   }
@@ -89,7 +91,7 @@ export function drawAgreement(pdf: jsPDF, logo: Uint8Array, title: string, data:
             pdf.setDrawColor(color.line).setLineWidth(.15).line(x, top + height, x + width, top + height);
           }
           fontStyle(size - 1, true, color.muted);
-          pdf.text(label.toUpperCase(), x + 3, top + labelHeight);
+          pdf.text(retainer ? label : label.toUpperCase(), x + 3, top + labelHeight);
           fontStyle(size, true, color.ink);
           lines[index].forEach((line, lineIndex) => pdf.text(line, x + 3, top + labelHeight + lineHeight * (lineIndex + 1)));
         });
@@ -141,28 +143,41 @@ export function drawAgreement(pdf: jsPDF, logo: Uint8Array, title: string, data:
       ...text(data.subtitle, size + .05, true, 2.5, color.muted),
       ...(data.salutation ? text(data.salutation, size, true, 1.6) : []),
       ...text(data.opening, size, false, 2.3),
-      ...grid(data.summary, size, true),
+      ...(!retainer ? grid(data.summary, size, true) : []),
       ...data.roleTerms.flatMap(clause => paragraph(clause, size)),
-      ...text('Company policy', size + 2, true),
+      ...text(retainer ? 'COMPANY POLICY:' : 'Company policy', size + 2, true),
       ...data.policy.flatMap(clause => paragraph(clause, size)),
     ];
   }
 
   function acceptance(size: number) {
     const signatureItem: Item = {
-      height: signatureBlockHeight(pdf, data.name) + 4,
-      draw(top) { signatures(pdf, top + 3, { employee: data.name, image: draft ? undefined : signature }); },
+      height: signatureBlockHeight(pdf, data.name, retainer?.reference) + 4,
+      draw(top) { signatures(pdf, top + 3, { employee: data.name, image: draft ? undefined : signature, stamp: draft ? undefined : stamp, retainer }); },
     };
+    const settlementItems = data.settlement.flatMap(clause => paragraph(clause, size));
+    const engagementNotes = retainer?.notes?.trim();
     const declaration = text(data.acceptance, size, false, 2.5);
     return [
       ...text(acceptanceTitle, 17, true, 2.5),
+      ...(retainer ? text('RETAINER PARTICULARS & ENGAGEMENT DETAILS', size + 1.6, true) : []),
       ...grid(data.particulars, size, false),
       ...data.fullWidthParticulars.flatMap(([label, value]) => paragraph({ heading: label, lines: [value] }, size)),
-      ...(data.table ? tableItems(data.table, size) : grid(data.summary, size, true)),
-      ...data.settlement.flatMap(clause => paragraph(clause, size)),
-      ...text('Acceptance', size + 1.6, true),
-      ...declaration.slice(0, -1),
-      keep([...declaration.slice(-1), signatureItem]),
+      ...(retainer ? [
+        ...settlementItems,
+        ...text('COMPENSATION / RETAINERSHIP SALARY STRUCTURE', size + 1.6, true),
+        ...grid(data.summary, size, true),
+        ...text('Verification Note: Any personal sheet/report maintained by the employee/retainer is solely for self-maintenance and is NOT valid for actual or payable activation count.', size, false),
+        ...(engagementNotes ? paragraph({ heading: 'Additional Engagement Notes', lines: [engagementNotes] }, size) : []),
+        ...declaration.slice(0, -1),
+        keep([...declaration.slice(-1), ...text('ACCEPTANCE & SIGN-OFF', size + 1.6, true), signatureItem]),
+      ] : [
+        ...(data.table ? tableItems(data.table, size) : grid(data.summary, size, true)),
+        ...settlementItems,
+        ...text('Acceptance', size + 1.6, true),
+        ...declaration.slice(0, -1),
+        keep([...declaration.slice(-1), signatureItem]),
+      ]),
     ];
   }
 
@@ -188,5 +203,7 @@ export function drawAgreement(pdf: jsPDF, logo: Uint8Array, title: string, data:
 
   drawPart(true, terms, title + ' · continued');
   drawPart(false, acceptance, 'Particulars and acceptance · continued');
-  footer(pdf, { singleRegistration: true });
+  footer(pdf, { singleRegistration: true, pageText: retainer ? pageNumber => pageNumber === pdf.getNumberOfPages()
+    ? 'Address: Srinagar, Jammu&Kashmir India 190018 | +91 9103547706 | hr@ahsolutions.in | ahsolutions.in | UDYAM-JK-21-0058875'
+    : 'A&H Solutions · Confidential Agreement Document' : undefined });
 }

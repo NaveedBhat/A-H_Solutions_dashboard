@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { expect, test, type APIRequestContext } from '@playwright/test';
-import type { ModuleKey, ModuleRecord } from '../shared/modules';
+import { allGovernmentProjectsId, type ModuleKey, type ModuleRecord } from '../shared/modules';
 
 const emulator = 'http://127.0.0.1:9191/identitytoolkit.googleapis.com/v1';
 const authUrl = (action: string) => emulator + '/accounts:' + action + '?key=local-emulator';
@@ -139,14 +139,14 @@ test('nine registers save records, enforce project scope and retrieve issued PDF
   const experience = await add('experience', { employeeId, date: '2026-11-30', endDate: '2026-11-29', notes: 'Sample certificate.' });
 
   for (const record of [agreement, payslip, experience]) {
-    await action(record.module, record, 'submit', {}, record.module === 'agreements' ? hr : admin);
     if (record.module === 'agreements') {
-      expect((await request.post(`/api/modules/agreements/${record.id}/action`, { headers: hr, data: { action: 'approve' } })).status()).toBe(409);
+      await action(record.module, record, 'submit', {}, hr);
+      expect((await request.post(`/api/modules/agreements/${record.id}/action`, { headers: hr, data: { action: 'approve-and-issue' } })).status()).toBe(409);
       const stillInReview = await request.get(`/api/modules/agreements/${record.id}/record`, { headers: hr });
       expect(await stillInReview.json()).toMatchObject({ state: 'review' });
     }
-    await action(record.module, record, 'approve');
     if (record.module === 'payslips') {
+      expect((await action(record.module, record, 'approve')).state).toBe('approved');
       expect((await request.post(`/api/modules/payslips/${record.id}/action`, { headers: admin, data: { action: 'issue' } })).status()).toBe(409);
       await page.getByRole('link', { name: 'Payslips', exact: true }).click();
       await page.getByLabel('Payroll period month').fill(period);
@@ -155,7 +155,10 @@ test('nine registers save records, enforce project scope and retrieve issued PDF
       const lockedRun = await request.get('/api/payroll-runs/' + period, { headers: admin });
       expect((await lockedRun.json()).state).toBe('locked');
     }
-    const issued = await action(record.module, record, 'issue');
+    const issuanceAction = record.module === 'payslips' ? 'issue' : 'approve-and-issue';
+    const issued = await action(record.module, record, issuanceAction);
+    expect(issued.state).toBe('issued');
+    expect(issued.reviewedBy).toBe(issued.issuedBy);
     const pdf = await request.get(`/api/modules/${record.module}/${record.id}/pdf`, { headers: admin });
     expect(pdf.ok()).toBe(true);
     const bytes = await pdf.body();
@@ -163,6 +166,28 @@ test('nine registers save records, enforce project scope and retrieve issued PDF
     expect(createHash('sha256').update(bytes).digest('hex')).toBe(issued.checksum);
     expect((await action(record.module, record, 'issue')).checksum).toBe(issued.checksum);
   }
+  const previewDraft = await add('agreements', { ...agreement.input, projectId: allGovernmentProjectsId });
+  try {
+    await page.goto('/#government');
+    const agreementRow = page.locator(`[data-record-id="${previewDraft.id}"]`);
+    const preview = agreementRow.getByRole('button', { name: 'Preview PDF for ' + previewDraft.title, exact: true });
+    await expect(agreementRow.getByRole('button', { name: 'View', exact: true })).toBeVisible();
+    await expect(preview).toHaveAttribute('aria-haspopup', 'dialog');
+    await preview.press('Enter');
+    const agreementViewer = page.getByRole('dialog', { name: /Agreements/ });
+    const pages = agreementViewer.getByRole('region', { name: 'PDF pages' });
+    await expect(pages.getByText('Page 2 of 2')).toBeAttached();
+    await pages.focus();
+    await pages.press('End');
+    await expect(pages.getByText('Page 2 of 2')).toBeInViewport();
+    await agreementViewer.getByRole('button', { name: 'Close document' }).click();
+  } finally {
+    const discarded = await request.post('/api/delete', { headers: admin, data: {
+      type: 'agreements', id: previewDraft.id, discardDraft: true,
+    } });
+    expect(discarded.ok(), await discarded.text()).toBe(true);
+  }
+
   const payroll = await login(request, 'payroll@example.test');
   const privilegedRoutes = ['/api/staff-access', '/api/staff-access/projects', '/api/system/backup',
     '/api/system/audit', '/api/brand/signature', '/api/templates', '/api/office-hours',

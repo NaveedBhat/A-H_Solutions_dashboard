@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
+import { companyStamp } from './pdfClient';
 import { Download, Printer, RotateCcw } from 'lucide-react';
 import { eventDuration, eventLetterContent, eventLetterDefaults, letterDate, type EventLetter } from '../documents/eventLetter';
 
@@ -25,8 +27,9 @@ function readDraft(key: string): EventLetter {
   return eventLetterDefaults;
 }
 
-export function OfficialLetterhead({ userId }: { userId: string }) {
-  const storageKey = 'ah-event-letter:' + userId;
+export function OfficialLetterhead({ user, canStamp }: { user: User; canStamp: boolean }) {
+  const storageKey = 'ah-event-letter:' + user.uid;
+  const stampRequest = useRef<Promise<Uint8Array> | undefined>(undefined);
   const [letter, setLetter] = useState(() => readDraft(storageKey));
   const [saved, setSaved] = useState(false);
   const [preview, setPreview] = useState<{ letter: EventLetter; url?: string; error?: string; overflow?: boolean }>();
@@ -47,7 +50,14 @@ export function OfficialLetterhead({ userId }: { userId: string }) {
     const timer = window.setTimeout(async () => {
       try {
         const { eventLetterPdf, EventLetterOverflow } = await import('../documents/eventLetterPdf');
-        const pdf = await eventLetterPdf(letter).catch((failure: unknown) => {
+        if (canStamp && !stampRequest.current) {
+          stampRequest.current = companyStamp(user).catch(error => {
+            stampRequest.current = undefined;
+            throw error;
+          });
+        }
+        const stamp = canStamp ? await stampRequest.current : undefined;
+        const pdf = await eventLetterPdf(letter, stamp).catch((failure: unknown) => {
           if (!(failure instanceof EventLetterOverflow)) throw failure;
           if (active) setPreview({ letter, error: failure.message, overflow: true });
         });
@@ -64,7 +74,7 @@ export function OfficialLetterhead({ userId }: { userId: string }) {
       window.clearTimeout(timer);
       if (url) URL.revokeObjectURL(url);
     };
-  }, [letter, valid]);
+  }, [letter, valid, user, canStamp]);
 
   const filename = (letter.reference.replace(/[^a-z0-9-]/gi, '-') || 'AH-event-letter') + '.pdf';
 

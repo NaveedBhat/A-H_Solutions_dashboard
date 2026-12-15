@@ -1,6 +1,6 @@
 import { documentFontPaths, type DocumentFonts } from '../documents/typefaces';
 import { documentLogoPath } from '../documents/letterhead';
-import type { Env } from './environment';
+import { isLocalDemo, type Env } from './environment';
 import { HttpError } from './http';
 
 export async function loadDocumentLogo(env: Env, url: string): Promise<Uint8Array> {
@@ -10,6 +10,10 @@ export async function loadDocumentLogo(env: Env, url: string): Promise<Uint8Arra
   }
   return new Uint8Array(await asset.arrayBuffer());
 }
+
+// Existing local test stores contain this solid PNG. Keep the signature line blank in demo PDFs.
+const demoSignatureFixture = atob('iVBORw0KGgoAAAANSUhEUgAAACAAAAAICAIAAAAX52r4AAAAFklEQVR4nGMQUXCgKWIYtWDUgsFvAQCxSXQB2OwqHAAAAABJRU5ErkJggg==');
+const transparentSignature = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=';
 
 export async function loadIssuanceSignature(env: Env, draft: boolean): Promise<Uint8Array | undefined> {
   if (draft) return undefined;
@@ -28,7 +32,25 @@ export async function loadIssuanceSignature(env: Env, draft: boolean): Promise<U
   if (!pngHeader.every((value, index) => signature[index] === value)) {
     throw new HttpError(503, 'The company signature is invalid. Ask an administrator to restore the PNG, then retry issuance.');
   }
+  if (isLocalDemo(env) && signature.length === demoSignatureFixture.length &&
+      signature.every((byte, index) => byte === demoSignatureFixture.charCodeAt(index))) {
+    return Uint8Array.from(atob(transparentSignature), character => character.charCodeAt(0));
+  }
   return signature;
+}
+
+export async function loadCompanyStamp(env: Env, draft = false): Promise<Uint8Array | undefined> {
+  if (draft) return undefined;
+  const object = await env.DOCUMENTS.get('private/stamps/company-v1.png');
+  if (!object || object.size > 1024 * 1024) {
+    throw new HttpError(503, 'The company stamp is unavailable. Ask an administrator to restore it, then retry.');
+  }
+  const stamp = new Uint8Array(await object.arrayBuffer());
+  const pngHeader = [137, 80, 78, 71, 13, 10, 26, 10];
+  if (!pngHeader.every((value, index) => stamp[index] === value)) {
+    throw new HttpError(503, 'The company stamp is invalid. Ask an administrator to restore the PNG, then retry.');
+  }
+  return stamp;
 }
 
 export async function loadDocumentFonts(env: Env, url: string, template?: string): Promise<DocumentFonts | undefined> {

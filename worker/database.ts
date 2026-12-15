@@ -48,6 +48,8 @@ function searchClause(phrase?: string | null, collection?: string, includeEmploy
   if (text.length < 2) return { sql: '', values: [] as unknown[] };
   const part = (path: string) => `coalesce(json_extract(snapshot,'${path}'),'')`;
   const fields = ['$.title', '$.name', '$.code', '$.employee.name', '$.employee.code'];
+  if (collection === 'portal_political-survey-telecaller') fields.push('$.input.reference', '$.input.position');
+  if (collection === 'portal_field-survey') fields.push('$.input.reference', '$.input.area', '$.input.position');
   if (collection === 'portal_agreements') fields.push('$.input.particulars.code', '$.input.particulars.address', '$.input.customDesignation', '$.input.position');
   if (collection === 'portal_attendance') fields.push('$.attendanceEmployee.code');
   if (includeEmployeeDetails) fields.push('$.project', '$.manager');
@@ -120,20 +122,22 @@ export function database(env: Env) {
 
   const voidedCondition = (voided: boolean) => "json_extract(snapshot, '$.voidedAt') IS " + (voided ? 'NOT NULL' : 'NULL');
 
-  async function list<T>(collection: string, cursor: string | null = null, options: { state?: string; position?: string; size?: number; search?: string | null; voided?: boolean; employeeFilters?: { model: string | null; status: string | null } } = {}) {
+  async function list<T>(collection: string, cursor: string | null = null, options: { state?: string; position?: string; size?: number; staffRoles?: readonly ('admin' | 'hr')[]; search?: string | null; voided?: boolean; employeeFilters?: { model: string | null; status: string | null } } = {}) {
     const size = options.size ?? PAGE;
     const [at, after] = cursor ? cursor.split('|') : [];
     const state = options.state ? ' AND workflow_state = ?' : '';
     const keyset = cursor && at !== undefined && after !== undefined ? ' AND (sort_at < ? OR (sort_at = ? AND id < ?))' : '';
     const match = searchClause(options.search, collection, options.employeeFilters !== undefined);
     const position = options.position ? " AND json_extract(snapshot, '$.input.position') = ?" : '';
+    const staffRoles = options.staffRoles?.length
+      ? ` AND json_extract(snapshot, '$.role') IN (${options.staffRoles.map(() => '?').join(', ')})` : '';
     const voidedFilter = options.voided === undefined ? '' : ' AND ' + voidedCondition(options.voided);
     const { model, status } = options.employeeFilters ?? {};
     const employeeFilter = (model ? " AND json_extract(snapshot, '$.compensation.model') = ?" : '')
       + (status ? " AND json_extract(snapshot, '$.status') = ?" : '');
-    const values: unknown[] = [collection, ...(options.state ? [options.state] : []), ...(keyset ? [at, at, after] : []), ...match.values, ...(options.position ? [options.position] : []), ...(model ? [model] : []), ...(status ? [status] : []), size + 1];
+    const values: unknown[] = [collection, ...(options.state ? [options.state] : []), ...(keyset ? [at, at, after] : []), ...match.values, ...(options.position ? [options.position] : []), ...(options.staffRoles ?? []), ...(model ? [model] : []), ...(status ? [status] : []), size + 1];
     const rows = await run<Row & { sort_at: string; id: string }>(
-      `SELECT snapshot, rev, sort_at, id FROM records WHERE collection = ?${state}${keyset}${match.sql}${position}${voidedFilter}${employeeFilter}${employeeDemoFilter(collection)}${offerDemoFilter(collection)}${experienceDemoFilter(collection)}${payslipDemoFilter(collection)}${performanceDemoFilter(collection)}${agreementRegisterFilter(collection)}${projectRegisterFilter(collection)} ORDER BY sort_at DESC, id DESC LIMIT ?`, ...values);
+      `SELECT snapshot, rev, sort_at, id FROM records WHERE collection = ?${state}${keyset}${match.sql}${position}${staffRoles}${voidedFilter}${employeeFilter}${employeeDemoFilter(collection)}${offerDemoFilter(collection)}${experienceDemoFilter(collection)}${payslipDemoFilter(collection)}${performanceDemoFilter(collection)}${agreementRegisterFilter(collection)}${projectRegisterFilter(collection)} ORDER BY sort_at DESC, id DESC LIMIT ?`, ...values);
     const page = rows.slice(0, size);
     const last = page.at(-1);
     return { items: page.map(row => parse<T>(row)), next: rows.length > size && last ? `${last.sort_at}|${last.id}` : null };
@@ -279,7 +283,7 @@ export function database(env: Env) {
   async function issuedDocuments(employeeId: string) {
     const [offers, ...documents] = await Promise.all([
       query<Offer>('portalOffers', 'archiveOwner', [employeeId]),
-      ...['agreements', 'payslips', 'experience'].map(module => query<ModuleRecord>('portal_' + module, 'archiveOwner', [employeeId])),
+      ...['agreements', 'payslips', 'experience', 'field-survey', 'political-survey-telecaller'].map(module => query<ModuleRecord>('portal_' + module, 'archiveOwner', [employeeId])),
     ]);
     return {
       items: offers.sort((a, b) => (b.issuedAt ?? '').localeCompare(a.issuedAt ?? '')),
@@ -334,7 +338,7 @@ export function database(env: Env) {
   /** A raw statement for callers that need to delete in bulk inside the same all-or-nothing save. */
   const statement = (sql: string, ...values: unknown[]) => db.prepare(sql).bind(...values);
 
-  const employeeCollections = ['portalOffers', 'portal_agreements', 'portal_payslips', 'portal_experience', 'portal_performance', 'portal_attendance', 'portal_reports'];
+  const employeeCollections = ['portalOffers', 'portal_agreements', 'portal_payslips', 'portal_experience', 'portal_field-survey', 'portal_political-survey-telecaller', 'portal_performance', 'portal_attendance', 'portal_reports'];
   const employeeMatch = `(collection IN (${marks(employeeCollections.length)}) AND (json_extract(snapshot, '$.employee.id') = ? OR json_extract(snapshot, '$.input.employeeId') = ?))
     OR (collection IN ('portalEmployment', 'portalAssignments', 'portalEmployeeLeave', 'portalProfileCorrections') AND employee_owner = ?)`;
   /** The statement that removes every record belonging to an employee, and the same records as a list (so their PDFs can be removed too). */

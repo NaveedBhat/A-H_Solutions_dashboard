@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { designationTemplateSchema, type AgreementRole, type DesignationTemplate, type DesignationTemplateInput } from '../shared/modules';
+import { jioFiberRetainerRole, designationTemplateSchema, type AgreementRole, type DesignationTemplate, type DesignationTemplateInput } from '../shared/modules';
 import { AgreementCompensation, collectCompensation, compensationDefaults } from './AgreementCompensation';
 
 const payChoices: { label: string; role: AgreementRole }[] = [
@@ -7,6 +7,7 @@ const payChoices: { label: string; role: AgreementRole }[] = [
   { label: 'Profit share only', role: 'Project Manager' },
   { label: 'Target-based payout', role: 'Sales Manager' },
   { label: 'Per-candidate payout', role: 'HR / Talent Acquisition' },
+  { label: 'JioFiber retainership', role: jioFiberRetainerRole },
   { label: 'Government retainer', role: 'Operation Head (Government Projects)' },
 ];
 

@@ -1,12 +1,6 @@
 export type AgreementCategory = 'standard' | 'government';
 
-export type AgreementRole =
-  | 'Project Manager'
-  | 'Relationship Manager'
-  | 'Sales Manager'
-  | 'Full Stack Web Developer'
-  | 'HR / Talent Acquisition'
-  | 'Operation Head (Government Projects)';
+export type { AgreementRole } from '../shared/modules';
 
 export type HRProjectScope = 'both' | 'private' | 'government';
 
@@ -29,6 +23,8 @@ export interface Agreement {
   designation?: string;
   department?: string;
   salaryAmount: number;
+  agreementReference?: string;
+  monthlyActivationTarget?: number;
   basicSalary?: number;
   hraAmount?: number;
   specialAllowance?: number;

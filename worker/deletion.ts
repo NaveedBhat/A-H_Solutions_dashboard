@@ -17,7 +17,7 @@ type Stored = {
 };
 
 const collectionOf = (type: DeleteType) => type === 'offers' ? 'portalOffers' : type === 'employees' ? 'portalEmployees' : type === 'staff' ? 'portalStaff' : 'portal_' + type;
-const documentTypes: readonly DeleteType[] = ['offers', 'agreements', 'payslips', 'experience'];
+const documentTypes: readonly DeleteType[] = ['offers', 'agreements', 'payslips', 'experience', 'field-survey', 'political-survey-telecaller'];
 const payrollRuns = 'portalPayrollRuns';
 
 /** Removes stored PDFs (both copies). The records are already gone, so a failure here only leaves an unreferenced file behind. */

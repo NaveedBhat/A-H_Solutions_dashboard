@@ -10,7 +10,7 @@ const ink = '#263646';
 const left = 19;
 const bodyWidth = 172;
 
-export function renderOffer(offer: Offer, logo: Uint8Array, draft: boolean, signature?: Uint8Array, fonts?: DocumentFonts, templates?: TemplateSet): ArrayBuffer {
+export function renderOffer(offer: Offer, logo: Uint8Array, draft: boolean, signature?: Uint8Array, fonts?: DocumentFonts, templates?: TemplateSet, stamp?: Uint8Array): ArrayBuffer {
   const pdf = createDocument(fonts);
   // Lets the server confirm a browser-built file belongs to exactly this record.
   pdf.setProperties({ keywords: `AH-STAMP:${offer.id}:${offer.template} AH-WORDING:offer-${templates?.versions.offer ?? 0}` });
@@ -133,7 +133,7 @@ export function renderOffer(offer: Offer, logo: Uint8Array, draft: boolean, sign
   if (y + signatureSpacing + signatureBlockHeight(pdf, employee.name) > page.bottom) {
     frame('Acceptance & Acknowledgement (continued)');
   }
-  signatures(pdf, y + signatureSpacing, { employee: employee.name, image: draft ? undefined : signature });
+  signatures(pdf, y + signatureSpacing, { employee: employee.name, image: draft ? undefined : signature, stamp: draft ? undefined : stamp });
   footer(pdf);
   return pdf.output('arraybuffer');
 }

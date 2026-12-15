@@ -1,5 +1,7 @@
 import type { User } from 'firebase/auth';
-import { compensationSummary, documentStatus, type Employee, type Offer, type Staff } from '../shared/domain';
+import { leaveStatus, type LeaveRequest } from '../shared/employeeLeave';
+import type { ProfileCorrection } from '../shared/employeePortal';
+import { businessDate, compensationSummary, documentStatus, type Employee, type Offer, type Staff } from '../shared/domain';
 import { agreementParticulars, canReadModule, formatWorkedHours, governmentAgreementRole, type ModuleKey, type ModuleRecord } from '../shared/modules';
 import { roleNames, type StaffAccount } from '../shared/staffAccess';
 import { api } from './client';
@@ -11,8 +13,8 @@ export type Cell = string | number | null | undefined;
 export type Table = { headers: string[]; rows: Cell[][] };
 
 /** Every report a person can download. One CSV per page, in a clean format; the full report is all of them in one ZIP. */
-export type ReportKey = 'employees' | 'offers' | 'projects' | 'government' | 'agreements' | 'government-agreements' | 'payslips' | 'experience'
-  | 'credentials' | 'attendance' | 'performance' | 'reports' | 'staff-access' | 'document-wording' | 'activity-log';
+export type ReportKey = ModuleKey | 'employees' | 'offers' | 'government-agreements' | 'leave-requests'
+  | 'profile-corrections' | 'staff-access' | 'document-wording' | 'activity-log';
 
 // ---- Formatting: one style everywhere ------------------------------------------------------------------------------
 const rupees = (paise: number | undefined) => paise === undefined ? '' : (paise / 100).toFixed(2);
@@ -35,6 +37,7 @@ const employeeName = (record: ModuleRecord) => record.employee?.name ?? record.t
 type Definition = { title: string; file: string; load: (user: User) => Promise<Table>; allowed: (staff: Staff, held: readonly string[]) => boolean; inFullReport?: false };
 const modules = (user: User, key: ModuleKey, query = '') => fetchAll<ModuleRecord>(user, `/modules/${key}${query}`);
 const people = (staff: Staff) => staff.role === 'admin' || staff.role === 'hr';
+const employeePortalAdmin = (staff: Staff) => staff.role === 'admin' && staff.employeePortalEnabled === true;
 const readable = (key: ModuleKey) => (staff: Staff, held: readonly string[]) => !held.includes(key) && canReadModule(key, staff.role, staff.uid);
 
 const projectColumns = ['Code', 'Project', 'Client', 'Territory', 'Manager', 'Starts on', 'Ends on', 'Stage', 'Status', 'Notes', 'Created on'];
@@ -122,6 +125,14 @@ export const reports: Record<ReportKey, Definition> = {
         record.employee?.joiningDate, record.input.endDate, record.input.date, documentState(record), indiaTime(record.issuedAt), record.version ?? 1]),
     }),
   },
+  'field-survey': {
+    title: 'Field Election Survey Letters', file: 'Field-Election-Survey-Letters', allowed: readable('field-survey'),
+    load: async user => surveyLetterTable(await fetchAll<ModuleRecord<'field-survey'>>(user, '/modules/field-survey'), false),
+  },
+  'political-survey-telecaller': {
+    title: 'Political Survey Telecaller Letters', file: 'Political-Survey-Telecaller-Letters', allowed: readable('political-survey-telecaller'),
+    load: async user => surveyLetterTable(await fetchAll<ModuleRecord<'political-survey-telecaller'>>(user, '/modules/political-survey-telecaller'), true),
+  },
   credentials: {
     title: 'TL / ASM credentials', file: 'TL-ASM-credentials', allowed: readable('credentials'),
     load: async user => ({
@@ -133,11 +144,11 @@ export const reports: Record<ReportKey, Definition> = {
   attendance: {
     title: 'Daily attendance', file: 'Daily-attendance', allowed: readable('attendance'),
     load: async user => ({
-      headers: ['Date', 'Employee ID', 'Employee', 'Project', 'Manager', 'Attendance', 'Check-in', 'Check-out', 'Check-out date', 'Unpaid break (minutes)', 'Hours worked', 'Approval status', 'Notes'],
+      headers: ['Date', 'Employee ID', 'Employee', 'Project', 'Manager', 'Attendance', 'Check-in', 'Check-out', 'Check-out date', 'Unpaid break (minutes)', 'Hours worked', 'Approval status', 'Notes', 'Work location'],
       rows: (await modules(user, 'attendance') as ModuleRecord<'attendance'>[]).map(record => [record.input.date, record.attendanceEmployee?.code ?? record.input.employeeId, record.title,
         record.projectTitle, record.attendanceEmployee?.manager, record.input.attendance, record.input.checkIn, record.input.checkOut, record.input.checkOutDate,
         record.input.unpaidBreakMinutes ?? 0, formatWorkedHours(record.input) === '—' ? '' : formatWorkedHours(record.input),
-        record.attendanceClockOpen ? 'Checked in' : state(record), record.input.notes]),
+        record.attendanceClockOpen ? 'Checked in' : state(record), record.input.notes, record.input.workLocation]),
     }),
   },
   performance: {
@@ -156,6 +167,31 @@ export const reports: Record<ReportKey, Definition> = {
         record.input.employeeId ? record.title : '', record.input.activity, record.input.teamRole, record.input.completed, state(record), record.input.notes]),
     }),
   },
+  'leave-requests': {
+    title: 'Leave requests', file: 'Leave-requests', allowed: (staff, held) => employeePortalAdmin(staff) && !held.includes('leave-requests'),
+    load: async user => {
+      const today = businessDate();
+      return {
+        headers: ['Employee ID', 'Employee', 'Leave date', 'Leave type', 'Status', 'Reason', 'Decision note', 'Last updated'],
+        rows: (await fetchAll<LeaveRequest>(user, '/leave-requests')).map(item => {
+          const status = leaveStatus(item, today);
+          return [item.employeeId, item.employeeName, item.date, item.type,
+            status === 'rejected' ? 'Declined' : status === 'pending' ? 'Pending' : status === 'approved' ? 'Approved' : status,
+            item.reason, item.decision, indiaTime(item.updatedAt)];
+        }),
+      };
+    },
+  },
+  'profile-corrections': {
+    title: 'Profile corrections', file: 'Profile-corrections', allowed: (staff, held) => employeePortalAdmin(staff) && !held.includes('profile-corrections'),
+    load: async user => ({
+      headers: ['Employee ID', 'Employee', 'Status', 'Requested correction', 'Requested on', 'Last updated'],
+      rows: (await fetchAll<ProfileCorrection>(user, '/profile-corrections')).map(item => [
+        item.employeeCode || item.employeeId, item.employeeName, item.state === 'pending' ? 'Pending review' : 'Reviewed',
+        item.description, indiaTime(item.createdAt), indiaTime(item.updatedAt),
+      ]),
+    }),
+  },
   'staff-access': {
     title: 'Staff access', file: 'Staff-access', allowed: staff => staff.role === 'admin',
     load: async user => ({
@@ -164,7 +200,7 @@ export const reports: Record<ReportKey, Definition> = {
     }),
   },
   'document-wording': {
-    title: 'Document wording history', file: 'Document-wording-history', allowed: staff => staff.role === 'admin',
+    title: 'Document wording history', file: 'Document-wording-history', allowed: (staff, held) => staff.role === 'admin' && !held.includes('templates'),
     load: async user => {
       const data = await api<{ history: { doc: string; version: number; publishedAt: string; publishedBy: string; note: string }[] }>(user, '/templates');
       return { headers: ['Document', 'Version', 'Published on', 'Published by', 'What changed'],
@@ -172,7 +208,7 @@ export const reports: Record<ReportKey, Definition> = {
     },
   },
   'activity-log': {
-    title: 'Activity log', file: 'Activity-log', allowed: staff => staff.role === 'admin',
+    title: 'Activity log', file: 'Activity-log', allowed: (staff, held) => staff.role === 'admin' && !held.includes('audit'),
     load: async user => ({
       headers: ['When', 'Who', 'Action', 'Record', 'Details'],
       rows: (await fetchAll<{ actor: string; action: string; recordId: string; at: string; detail?: string }>(user, '/system/audit'))
@@ -181,16 +217,34 @@ export const reports: Record<ReportKey, Definition> = {
   },
 };
 
+function surveyLetterTable(records: ModuleRecord<'field-survey' | 'political-survey-telecaller'>[], telecaller: boolean): Table {
+  return {
+    headers: ['Employee ID', 'Employee', 'Reference', 'Designation', 'Contact number', 'Email', 'Residential address',
+      'Letter date', 'Project start date', ...(telecaller ? ['Fixed monthly salary (INR)']
+        : ['Joining date', 'Assigned survey area', 'Salary / stipend (INR)', 'Payment basis']),
+      'Status', 'Issued on', 'Version', 'Voided on'],
+    rows: records.map(record => {
+      const input = record.input;
+      return [record.employee?.code ?? input.employeeId, input.title, input.reference, input.position, input.phone, input.email, input.address,
+        input.date, input.startDate, ...('area' in input
+          ? [input.joiningDate, input.area, rupees(input.stipend), input.paymentBasis] : [rupees(input.stipend)]),
+        documentState(record), indiaTime(record.issuedAt), record.version ?? 1, indiaTime(record.voidedAt)];
+    }),
+  };
+}
+
 function agreementTable(records: ModuleRecord<'agreements'>[]): Table {
   return {
     headers: ['Employee ID', 'Employee', 'Joining date', 'Phone', 'Date of birth', 'Blood group', 'Address', 'Designation', 'Project', 'Agreement date', 'Monthly base (INR)',
-      'Profit share (%)', 'Fallback (INR)', 'Baseline (INR)', 'Multiplier', 'Status', 'Issued on', 'Version', 'Voided on'],
+      'Profit share (%)', 'Fallback (INR)', 'Baseline (INR)', 'Multiplier', 'Status', 'Issued on', 'Version', 'Voided on',
+      'Agreement reference', 'Monthly activation target', 'Compensation notes'],
     rows: records.map(record => {
       const person = record.input.particulars ?? agreementParticulars(record.employee);
       return [person.code || record.input.employeeId, person.name || record.title, person.joiningDate, person.phone, person.dateOfBirth, person.bloodGroup, person.address,
         record.input.customDesignation ? `${record.input.customDesignation} (${record.input.position})` : record.input.position, record.projectTitle, record.input.date,
         rupees(record.input.monthlyBase), record.input.profitShare, rupees(record.input.fallback), rupees(record.input.baseline), record.input.multiplier,
-        documentState(record), indiaTime(record.issuedAt), record.version ?? 1, indiaTime(record.voidedAt)];
+        documentState(record), indiaTime(record.issuedAt), record.version ?? 1, indiaTime(record.voidedAt),
+        record.input.agreementReference, record.input.monthlyActivationTarget, record.input.payoutNotes];
     }),
   };
 }

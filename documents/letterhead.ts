@@ -5,7 +5,7 @@ export const documentLogoPath = '/brand/document-logo.png';
 
 export function drawLetterhead(pdf: jsPDF, logo: Uint8Array, details: {
   department: string;
-  reference: string;
+  reference?: string;
   draft: boolean;
   draftLabel?: string;
 }) {
@@ -31,9 +31,11 @@ export function drawLetterhead(pdf: jsPDF, logo: Uint8Array, details: {
   pdf.setFont(documentFont(pdf), 'bold').setFontSize(9).setTextColor('#102437');
   pdf.text(details.department, right, 17.5, { align: 'right' });
 
-  pdf.setFont(documentFont(pdf), 'normal').setFontSize(8).setTextColor('#43566a');
-  const reference = pdf.splitTextToSize(details.reference, 118) as string[];
-  pdf.text(reference, right, 22.4, { align: 'right', lineHeightFactor: 1.1 });
+  if (details.reference) {
+    pdf.setFont(documentFont(pdf), 'normal').setFontSize(8).setTextColor('#43566a');
+    const reference = pdf.splitTextToSize(details.reference, 118) as string[];
+    pdf.text(reference, right, 22.4, { align: 'right', lineHeightFactor: 1.1 });
+  }
   if (details.draft) {
     pdf.setFont(documentFont(pdf), 'bold').setFontSize(8).setTextColor('#985028');
     pdf.text(details.draftLabel ?? 'DRAFT', right, 29, { align: 'right' });

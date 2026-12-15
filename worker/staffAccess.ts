@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { identifier, label, roleSchema, type Staff } from '../shared/domain';
 import type { ModuleRecord } from '../shared/modules';
-import type { StaffAccount, StaffProject } from '../shared/staffAccess';
+import { staffPortalRoles, type StaffAccount, type StaffProject } from '../shared/staffAccess';
 import { findOrCreateStaffIdentity, staffIdentityEmails } from './credentials';
 import { database, type Database, type Write } from './database';
 import type { Env } from './environment';
@@ -14,7 +14,7 @@ const projectModules = ['projects', 'government'] as const;
 const projectChoice = z.object({ id: identifier, module: z.enum(projectModules) });
 const addAccount = z.object({
   displayName: label, email: z.string().trim().toLowerCase().pipe(z.email().max(250)),
-  role: roleSchema, project: projectChoice.optional(),
+  role: z.enum(staffPortalRoles), project: projectChoice.optional(),
 });
 const editAccess = z.object({
   previous: z.object({ role: roleSchema, active: z.boolean() }),
@@ -35,7 +35,7 @@ export async function staffAccess(request: Request, env: Env, actor: Staff, id?:
   const db = database(env);
   if (!id && request.method === 'GET') {
     const cursor = new URL(request.url).searchParams.get('cursor');
-    const page = await db.list<StaffAccount>(collection, cursor);
+    const page = await db.list<StaffAccount>(collection, cursor, { staffRoles: staffPortalRoles });
     const missing = page.items.filter(account => !account.email).map(account => account.uid);
     if (!missing.length) return json(page);
     // Older staff records may only have an identity ID. Keep the register usable if lookup is temporarily unavailable.
@@ -61,12 +61,10 @@ export async function staffAccess(request: Request, env: Env, actor: Staff, id?:
 
   if (!id) {
     const { email, displayName, role, project } = addAccount.parse(await body(request));
-    if (role === 'payroll') throw new HttpError(400, 'Payroll is no longer available for new staff assignments.');
-    if (project && role !== 'field') throw new HttpError(400, 'Only field staff use project assignments here.');
-    const scope = project ? await initialProject(db, env, project) : { projectIds: [] };
+    if (project) throw new HttpError(400, 'Only field staff use project assignments here.');
     const uid = await findOrCreateStaffIdentity(env, email, displayName);
     if (await db.get(collection, uid)) throw new HttpError(409, 'This person already has a staff record. Edit their access in the list.');
-    const account = { uid, email, displayName, role, active: true, ...scope };
+    const account = { uid, email, displayName, role, active: true, projectIds: [] };
     await db.commit([{ collection, id: uid, data: account }, audit(actor, 'grant-staff-access', uid)], activeAdmin);
     return json(account, 201);
   }
@@ -80,7 +78,9 @@ export async function staffAccess(request: Request, env: Env, actor: Staff, id?:
   if (previous.role !== account.role || previous.active !== account.active) {
     throw new HttpError(409, 'This account changed. Refresh the list and try again.');
   }
-  if (role === 'payroll' && account.role !== 'payroll') throw new HttpError(400, 'Payroll is no longer available for new staff assignments.');
+  if (role !== account.role && role !== 'admin' && role !== 'hr') {
+    throw new HttpError(400, 'Staff access can only be assigned to Admin or HR.');
+  }
   if (project && (role !== 'field' || account.projectIds.length)) {
     throw new HttpError(400, 'Only unassigned field staff can receive an initial project here.');
   }

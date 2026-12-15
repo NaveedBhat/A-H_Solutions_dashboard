@@ -27,7 +27,6 @@ const officeHoursSchema = z.object({
   .refine(value => new Set(value.weekdays).size === value.weekdays.length, { message: 'Choose each workday once.' });
 
 export async function employeeSettingsApi(request: Request, env: Env, staff: Staff, setting: 'office-hours' | 'break-policy') {
-  if (!employeePortalEnabled(env)) throw new HttpError(404, 'Employee portal settings are unavailable.');
   if (staff.role !== 'admin') throw new HttpError(403, 'Only administrators can manage employee portal settings.');
   const db = database(env);
   const isOfficeHours = setting === 'office-hours';

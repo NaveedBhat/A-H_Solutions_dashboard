@@ -11,6 +11,10 @@ export function sectionOfRequest(pathname: string, method: string) {
   const [, , first, second] = pathname.split('/');
   if (first === 'modules' && holdableKeys.includes(second as never)) return second;
   if (first === 'offers') return 'offers';
+  if (first === 'leave-requests' || first === 'leave-policy') return 'leave-requests';
+  if (first === 'profile-corrections') return 'profile-corrections';
+  if (first === 'templates' && !(second === 'published' && method === 'GET')) return 'templates';
+  if (first === 'system' && second === 'audit') return 'audit';
   if (first === 'payroll-runs') return 'payslips';
   if (first === 'employees' && (second || method !== 'GET')) return 'employees';
   return null;

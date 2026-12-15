@@ -1,5 +1,9 @@
 import type { Role, Staff } from './domain';
 
+export const staffPortalRoles = ['admin', 'hr'] as const;
+export type StaffPortalRole = typeof staffPortalRoles[number];
+export const staffPortalRoleError = 'Staff sign-in is available to Admin and HR accounts only.';
+
 export const roleNames: Record<Role, string> = {
   admin: 'Administrator',
   hr: 'HR staff',

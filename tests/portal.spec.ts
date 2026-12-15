@@ -3,10 +3,9 @@ import { test, expect, type Page } from '@playwright/test';
 
 const password = 'LocalPreview26!';
 
-async function signIn(page: Page, account: 'admin' | 'hr' | 'field', hash = '') {
+async function signIn(page: Page, account: 'admin' | 'hr', hash = '') {
   await page.goto('/' + hash);
   if (account === 'hr') await page.getByRole('tab', { name: 'HR', exact: true }).click();
-  if (account === 'field') await page.getByRole('tab', { name: 'Field Operations' }).click();
   await page.getByLabel('Work email').fill(account + '@example.test');
   await page.getByLabel('Password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Sign in' }).click();
@@ -28,25 +27,41 @@ test('HR submits an offer, admin archives the exact PDF, and a fresh HR session 
     const picker = hr.getByLabel('Employee', { exact: true });
     await picker.fill('Amina');
     await hr.getByRole('option', { name: 'Amina Dar · DEMO-001', exact: true }).click();
-    await hr.getByRole('button', { name: 'Create draft' }).click();
+    await hr.getByRole('button', { name: 'Save & preview' }).click();
     await expect(hr.getByRole('button', { name: 'Submit for approval' })).toBeEnabled();
     const submitResponse = hr.waitForResponse(response => response.url().endsWith('/action') && response.ok());
     await hr.getByRole('button', { name: 'Submit for approval' }).click();
     const submitted = await (await submitResponse).json();
     await expect(hr.getByRole('dialog').getByText('In review', { exact: false })).toBeVisible();
-    await expect(hr.getByRole('button', { name: 'Approve offer' })).toHaveCount(0);
+    await expect(hr.getByRole('button', { name: 'Approve & issue' })).toHaveCount(0);
 
     await signIn(admin, 'admin', '#offers?queue=review');
     const row = admin.locator(`[data-offer-id="${submitted.id}"]`);
-    await row.getByRole('button', { name: 'Open offer letter' }).click();
-    await admin.getByRole('button', { name: 'Approve offer' }).click();
-    await expect(admin.getByRole('dialog').getByText('Approved', { exact: false })).toBeVisible();
+    const open = row.getByRole('button', { name: 'Open offer letter', exact: true });
+    await expect(open).toBeVisible();
+    await admin.setViewportSize({ width: 390, height: 844 });
+    const eye = row.getByRole('button', { name: 'Preview PDF for Amina Dar', exact: true });
+    await expect(eye).toHaveCSS('height', '44px');
+    await eye.click();
+    const preview = admin.getByRole('dialog');
+    const pages = preview.getByRole('region', { name: 'PDF pages' });
+    await expect(pages.getByText('Page 6 of 6')).toBeAttached();
+    await pages.hover();
+    await admin.mouse.wheel(0, 730);
+    await expect.poll(() => pages.evaluate(element => element.scrollTop)).toBeGreaterThan(500);
+    await expect(preview.getByRole('button', { name: 'Close document' })).toBeInViewport();
+    await expect(preview.getByRole('link', { name: 'Download PDF' })).toBeInViewport();
+    await expect(preview.getByRole('button', { name: 'Approve & issue', exact: true })).toHaveCount(0);
+    await preview.getByRole('button', { name: 'Close document' }).click();
+    await admin.setViewportSize({ width: 1280, height: 720 });
+    await open.click();
     const issuedRecord = admin.waitForResponse(response => response.url().includes(`/offers/${submitted.id}/action`) && response.request().method() === 'POST');
-    await admin.getByRole('button', { name: 'Issue offer', exact: true }).click();
+    await admin.getByRole('button', { name: 'Approve & issue', exact: true }).click();
     const issuance = await issuedRecord;
     expect(issuance.ok(), await issuance.text()).toBe(true);
     const record = await issuance.json();
     expect(record.state).toBe('issued');
+    expect(record.approvedBy).toBe(record.issuedBy);
     expect(record.checksum).toMatch(/^[a-f0-9]{64}$/);
     await expect(admin.getByTitle('Issued PDF')).toBeVisible();
 
@@ -57,7 +72,7 @@ test('HR submits an offer, admin archives the exact PDF, and a fresh HR session 
     expect(signInResponse.ok()).toBe(true);
     const { idToken } = await signInResponse.json();
     const retries = await Promise.all(Array.from({ length: 2 }, () => request.post('/api/offers/' + record.id + '/action', {
-      data: { action: 'issue' }, headers: { Authorization: 'Bearer ' + idToken },
+      data: { action: 'approve-and-issue' }, headers: { Authorization: 'Bearer ' + idToken },
     })));
     for (const response of retries) {
       expect(response.ok()).toBe(true);
@@ -65,6 +80,7 @@ test('HR submits an offer, admin archives the exact PDF, and a fresh HR session 
     }
 
     await signIn(fresh, 'hr', '#employees');
+    await fresh.getByRole('textbox', { name: 'Search employees' }).fill('DEMO-001');
     await fresh.getByRole('button', { name: 'Amina Dar', exact: true }).click();
     await fresh.getByText('History & issued documents', { exact: true }).click();
     const archived = fresh.waitForResponse(response => response.url().includes(`/offers/${record.id}/pdf`) && response.ok());
@@ -108,14 +124,45 @@ test('HR submits an offer, admin archives the exact PDF, and a fresh HR session 
   }
 });
 
-test('field staff see a restricted register on mobile', async ({ browser }) => {
+test('admin saves a new offer for preview and issues it on mobile in one more action', async ({ browser }) => {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   try {
-    await signIn(page, 'field', '#employees');
-    await expect(page.getByText('This register is restricted to HR staff and administrators.')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Add employee' })).toHaveCount(0);
+    await signIn(page, 'admin', '#offers');
+    await page.getByRole('button', { name: 'New offer letter' }).click();
+    await page.getByLabel('Employee', { exact: true }).fill('Amina');
+    await page.getByRole('option', { name: 'Amina Dar · DEMO-001', exact: true }).click();
+    await page.getByRole('button', { name: 'Save & preview' }).click();
+    const viewer = page.getByRole('dialog');
+    await expect(viewer.getByTitle('Draft PDF preview')).toBeVisible();
+    await expect(viewer.getByRole('button', { name: 'Submit for approval' })).toHaveCount(0);
+    const responsePromise = page.waitForResponse(response => response.url().endsWith('/action') && response.request().method() === 'POST');
+    await viewer.getByRole('button', { name: 'Approve & issue', exact: true }).click();
+    const response = await responsePromise;
+    expect(response.request().postDataJSON()).toEqual({ action: 'approve-and-issue' });
+    expect(response.ok(), await response.text()).toBe(true);
+    await expect(viewer.getByTitle('Issued PDF')).toBeVisible();
+  } finally {
+    await page.close();
+  }
+});
+
+test('HR sees only permitted dashboard pages and can sign out on mobile', async ({ browser }) => {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  try {
+    await signIn(page, 'hr', '#payslips');
+    await expect(page).toHaveURL(/#overview$/);
+    const forbidden = ['payslips', 'credentials', 'staff-access', 'settings', 'audit', 'templates', 'leave-requests', 'profile-corrections'];
+    for (const key of forbidden) {
+      await page.evaluate(section => { window.location.hash = section; }, key);
+      await expect(page).toHaveURL(/#overview$/);
+    }
     await page.getByRole('button', { name: 'Menu', exact: true }).click();
-    await page.getByRole('link', { name: 'Overview', exact: true }).click();
+    const navigation = page.getByRole('navigation', { name: 'Main sections' });
+    for (const key of forbidden) await expect(navigation.locator(`a[href="#${key}"]`)).toHaveCount(0);
+    for (const key of ['employees', 'offers', 'agreements', 'attendance', 'performance', 'projects', 'reports', 'experience', 'field-survey', 'political-survey-telecaller', 'letterhead']) {
+      await expect(navigation.locator(`a[href="#${key}"]`)).toBeVisible();
+    }
+    await navigation.getByRole('link', { name: 'Overview', exact: true }).click();
     await expect(page.getByRole('heading', { name: /^Good (morning|afternoon|evening)/ })).toBeVisible();
     // No sign-out in the top bar or the bottom dock on a phone; it sits at the bottom of the Menu drawer, with its text.
     await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);

@@ -3,7 +3,7 @@ import { z } from 'zod';
 export const roles = ['admin', 'hr', 'payroll', 'field'] as const;
 export const roleSchema = z.enum(roles);
 export type Role = z.infer<typeof roleSchema>;
-export type Staff = { uid: string; displayName: string; role: Role; projectIds: string[]; territories?: string[]; active: boolean; pdfMode?: 'browser' | 'server' };
+export type Staff = { uid: string; displayName: string; role: Role; projectIds: string[]; territories?: string[]; active: boolean; employeePortalEnabled?: boolean; pdfMode?: 'browser' | 'server' };
 
 export const identifier = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/);
 export const label = z.string().trim().min(1).max(120);
@@ -37,11 +37,11 @@ export const documentRevisionSchema = z.object({
 });
 export const documentStatus = (record: DocumentVersion) => record.voidedAt ? 'Voided' : record.supersededAt ? 'Superseded' : 'Issued';
 /** Everything an administrator can delete for good. */
-export const deleteTypes = ['offers', 'employees', 'projects', 'government', 'credentials', 'agreements', 'payslips', 'experience', 'attendance', 'performance', 'reports', 'staff'] as const;
+export const deleteTypes = ['offers', 'employees', 'projects', 'government', 'credentials', 'agreements', 'payslips', 'experience', 'political-survey-telecaller', 'field-survey', 'attendance', 'performance', 'reports', 'staff'] as const;
 export type DeleteType = (typeof deleteTypes)[number];
 export const deleteRequestSchema = z.object({ type: z.enum(deleteTypes), id: identifier, discardDraft: z.literal(true).optional() });
 export const offerDraftSchema = z.object({ employeeId: identifier, letterDate: date });
-export const offerActionSchema = z.object({ action: z.enum(['submit', 'approve', 'issue']) });
+export const offerActionSchema = z.object({ action: z.enum(['submit', 'approve', 'issue', 'approve-and-issue']) });
 export type OfferAction = z.infer<typeof offerActionSchema>['action'];
 export type OfferState = 'draft' | 'review' | 'approved' | 'issuing' | 'issued';
 export const offerReviewStates: OfferState[] = ['review', 'approved', 'issuing'];
@@ -52,13 +52,25 @@ export type Offer = DocumentVersion & {
   approvedBy?: string; issuedBy?: string; issuedAt?: string; objectKey?: string; checksum?: string;
 };
 
-export function nextOfferState(state: OfferState, action: OfferAction, role: Role): OfferState | null {
+export function nextOfferState(state: OfferState, action: OfferAction, role: Role, payroll = false): OfferState | null {
   if (action === 'submit' && state === 'draft' && (role === 'admin' || role === 'hr')) return 'review';
-  if (action === 'approve' && state === 'review' && role === 'admin') return 'approved';
-  if (action === 'issue' && role === 'admin' && (state === 'approved' || state === 'issuing' || state === 'issued')) {
+  if (role !== 'admin') return null;
+  if (action === 'approve' && (state === 'review' || (payroll && state === 'draft'))) return 'approved';
+  if (action === 'approve-and-issue') {
+    if (payroll) return null;
+    if (state === 'draft' || state === 'review') return 'issuing';
+  }
+  if ((action === 'issue' || action === 'approve-and-issue') && (state === 'approved' || state === 'issuing' || state === 'issued')) {
     return state === 'issued' ? 'issued' : 'issuing';
   }
   return null;
+}
+
+export function documentPrimaryAction(state: OfferState, role: Role, payroll = false): OfferAction | null {
+  if (state === 'issued') return null;
+  if (role !== 'admin') return nextOfferState(state, 'submit', role, payroll) ? 'submit' : null;
+  if (state === 'draft' || state === 'review') return payroll ? 'approve' : 'approve-and-issue';
+  return 'issue';
 }
 
 export function compensationSummary(compensation: Employee['compensation']) {

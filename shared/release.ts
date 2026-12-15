@@ -10,11 +10,9 @@ import type { HoldableSection } from './features';
  *   To open it again:    delete its name from the list
  *   Then commit, push and deploy (see docs/RUNBOOK.md, "Changing what is released").
  *
- * Names you can use: employees, projects, government, offers, agreements, payslips, experience,
- * letterhead, credentials, attendance, performance, reports.
- * On your own computer (npm run dev and npm run worker:local) every section stays open so you can keep working.
+ * Section keys are defined in shared/features.ts. The local demo Worker opens every section.
  */
-// export const comingSoon: HoldableSection[] = [];
-// export const comingSoon: HoldableSection[] = ['employees', 'projects', 'government', 'offers', 'agreements', 'payslips', 'experience', 'letterhead', 'credentials', 'attendance', 'performance', 'reports'];
-// export const comingSoon: HoldableSection[] = [ 'government', 'payslips', 'experience', 'credentials', 'attendance', 'performance', 'reports'];
-export const comingSoon: HoldableSection[] = [ 'government', 'payslips', 'experience', 'letterhead', 'credentials', 'attendance', 'performance', 'reports'];
+export const comingSoon: HoldableSection[] = [
+  'political-survey-telecaller', 'credentials', 'performance', 'reports',
+  'leave-requests', 'profile-corrections', 'templates', 'audit',
+];

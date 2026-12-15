@@ -1,3 +1,4 @@
+import { fieldSurveySchema, telecallerSchema } from './fieldSurvey';
 import type { OfficeClockWindow } from './officeClock';
 import { z } from 'zod';
 import { identifier, label, type DocumentVersion, type Employee, type OfferState, type Role, type Staff } from './domain';
@@ -54,7 +55,11 @@ const project = z.object({
 export const governmentAgreementRole = 'Operation Head (Government Projects)';
 export const allGovernmentProjectsId = 'all-government-projects';
 export const allGovernmentProjectsLabel = 'All Government Projects (A&H Solutions)';
-export const agreementRoles = ['Project Manager', 'Relationship Manager', 'Sales Manager', 'Full Stack Web Developer', 'HR / Talent Acquisition', 'Operation Head (Government Projects)'] as const;
+export const jioFiberRetainerRole = 'JioFiber Telecalling Retainership';
+export const jioFiberRetainerDesignation = 'JioFiber Telecaller';
+export const jioFiberRetainerWorkMode = 'Work From Home';
+export const jioFiberRetainerMonthlyPaise = 1_000_000;
+export const agreementRoles = ['Project Manager', 'Relationship Manager', 'Sales Manager', 'Full Stack Web Developer', 'HR / Talent Acquisition', 'Operation Head (Government Projects)', jioFiberRetainerRole] as const;
 export type AgreementRole = typeof agreementRoles[number];
 export const agreementTemplateCollection = 'portalAgreementTemplates';
 export const agreementCompensationSchema = z.object({
@@ -65,6 +70,7 @@ export const agreementCompensationSchema = z.object({
   basicSalary: paise.optional(), hraAmount: paise.optional(), specialAllowance: paise.optional(),
   pfTreatment: z.enum(['applicable', 'not applicable']).optional(),
   privateEligibleCount: nonnegative.optional(), governmentEligibleCount: nonnegative.optional(),
+  monthlyActivationTarget: nonnegative.min(1).optional(),
   payoutNotes: notes.optional(), achievedPerformance: paise.optional(), targetGrossProfit: paise.optional(),
 });
 export type AgreementCompensation = z.infer<typeof agreementCompensationSchema>;
@@ -76,7 +82,9 @@ export const designationTemplateSchema = z.object({
   }),
 }).refine(({ position, compensation }) =>
   !['Project Manager', 'Relationship Manager', 'Sales Manager'].includes(position) || compensation.baseline > 0,
-{ message: 'Enter a baseline greater than zero.' });
+{ message: 'Enter a baseline greater than zero.' }).refine(({ position, compensation }) =>
+  position !== jioFiberRetainerRole || (compensation.monthlyBase > 0 && Boolean(compensation.monthlyActivationTarget)),
+{ message: 'Enter positive monthly compensation and a monthly activation target.' });
 export type DesignationTemplateInput = z.infer<typeof designationTemplateSchema>;
 export type DesignationTemplate = DesignationTemplateInput & { id: string; createdAt: string; createdBy: string };
 
@@ -123,23 +131,32 @@ export const moduleSchemas = {
   }).refine(input => !input.employeeId || (input.activity === reportActivities[1] ? Boolean(input.teamRole) : !input.teamRole),
     { message: 'Select a team role for Google Pay Revisit only.' }),
   agreements: z.object({
-    employeeId: identifier.optional(), particulars: agreementParticularsSchema.optional(),
+    employeeId: identifier.optional(), particulars: agreementParticularsSchema.extend({ code: z.union([identifier, z.literal('')]) }).optional(),
     customDesignation: label.optional(), projectId: identifier, date, position: z.enum(agreementRoles),
+    agreementReference: z.string().trim().min(1).max(80).regex(/^[A-Za-z0-9][A-Za-z0-9/._-]*$/).optional(),
     ...agreementCompensationSchema.shape,
-  }).refine(value => value.employeeId || value.particulars, { message: 'Enter the employee details or select an existing employee.' }),
+  }).refine(value => value.employeeId || value.particulars, { message: 'Enter the employee details or select an existing employee.' })
+    .refine(value => value.position === jioFiberRetainerRole || !value.particulars || Boolean(value.particulars.code),
+      { path: ['particulars', 'code'], message: 'Enter an employee ID.' })
+    .refine(value => value.position !== jioFiberRetainerRole || Boolean(value.agreementReference),
+      { path: ['agreementReference'], message: 'Enter the retainership agreement reference.' })
+    .refine(value => value.position !== jioFiberRetainerRole || (value.monthlyBase > 0 && Boolean(value.monthlyActivationTarget)),
+      { path: ['monthlyActivationTarget'], message: 'Enter positive monthly compensation and a monthly activation target.' }),
   payslips: z.object({
     employeeId: identifier, period: payrollPeriod, workDays: z.number().int().min(1).max(31),
     presentHalfDays: z.number().int().min(0).max(62), achieved: z.number().int().min(0).max(20000),
     deductions: paise, notes, attendanceSource: z.enum(['manual', 'approved']).default('manual'),
   }).refine(value => value.attendanceSource === 'approved' || value.presentHalfDays <= value.workDays * 2, { message: 'Days present exceed working days.' })
     .refine(value => !value.deductions || Boolean(value.notes), { message: 'Describe the additional deductions.' }),
+  'field-survey': fieldSurveySchema,
+  'political-survey-telecaller': telecallerSchema,
   experience: z.object({ employeeId: identifier, date, endDate: date, notes }),
 } as const;
 
 export type ModuleKey = keyof typeof moduleSchemas;
 export type ModuleInput<K extends ModuleKey> = z.infer<(typeof moduleSchemas)[K]>;
 export const isModule = (value: string): value is ModuleKey => Object.hasOwn(moduleSchemas, value);
-export const documentModules = ['agreements', 'payslips', 'experience'] as const;
+export const documentModules = ['agreements', 'payslips', 'experience', 'field-survey', 'political-survey-telecaller'] as const;
 export type DocumentModule = (typeof documentModules)[number];
 export function isDocumentModule(value: ModuleKey): value is DocumentModule {
   return documentModules.some(key => value === key);
@@ -176,7 +193,7 @@ export function canReadModule(key: ModuleKey, role: Role, uid = '') {
 }
 export function canCreateModule(key: ModuleKey, role: Role) {
   if (role === 'admin') return true;
-  if (role === 'hr') return ['agreements', 'experience', 'attendance', 'performance'].includes(key);
+  if (role === 'hr') return ['agreements', 'experience', 'field-survey', 'political-survey-telecaller', 'attendance', 'performance'].includes(key);
   return (role === 'payroll' && key === 'payslips') || (role === 'field' && key === 'reports');
 }
 export function canManageEmployeesForPayroll(role: Role) {

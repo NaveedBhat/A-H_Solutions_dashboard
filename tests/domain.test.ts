@@ -1,4 +1,4 @@
-import { moduleApi } from '../worker/modules';
+import { moduleApi, visibleProjects } from '../worker/modules';
 import { adminAttendanceMonthly } from '../worker/adminAttendance';
 import { backupCollections } from '../shared/system';
 import { attendanceCalendar, calendarSettingWrite } from '../worker/attendanceCalendar';
@@ -11,7 +11,7 @@ import type { Employee } from '../shared/domain';
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { compensationSummary, employeeSchema, formatMoney, nextOfferState } from '../shared/domain';
+import { compensationSummary, documentPrimaryAction, employeeSchema, formatMoney, nextOfferState } from '../shared/domain';
 
 test('offer approvals and issuance require administrator access', () => {
   assert.equal(nextOfferState('draft', 'submit', 'hr'), 'review');
@@ -23,6 +23,16 @@ test('offer approvals and issuance require administrator access', () => {
   assert.equal(nextOfferState('issued', 'issue', 'admin'), 'issued');
   assert.equal(nextOfferState('issued', 'approve', 'admin'), null);
   assert.equal(nextOfferState('draft', 'submit', 'field'), null);
+  assert.equal(nextOfferState('draft', 'approve-and-issue', 'admin'), 'issuing');
+  assert.equal(nextOfferState('review', 'approve-and-issue', 'admin'), 'issuing');
+  assert.equal(nextOfferState('issuing', 'approve-and-issue', 'admin'), 'issuing');
+  assert.equal(nextOfferState('issued', 'approve-and-issue', 'admin'), 'issued');
+  assert.equal(nextOfferState('draft', 'approve-and-issue', 'hr'), null);
+  assert.equal(nextOfferState('draft', 'approve-and-issue', 'admin', true), null);
+  assert.equal(nextOfferState('draft', 'approve', 'admin', true), 'approved');
+  assert.equal(documentPrimaryAction('draft', 'admin', true), 'approve');
+  assert.equal(documentPrimaryAction('draft', 'hr'), 'submit');
+  assert.equal(documentPrimaryAction('review', 'hr'), null);
 });
 
 test('fixed and target-based compensation retain integer paise and separate incentives', () => {
@@ -76,16 +86,22 @@ test('a failed PDF upload can be retried without replacing the archived bytes', 
   } as unknown as import('../worker/environment').Env;
   const key = 'offers/recovery-fixture.pdf';
   const original = new TextEncoder().encode('%PDF demo');
+  const alternate = new TextEncoder().encode('%PDF another version');
   await assert.rejects(preservePdf(env, key, 'offer-v1', async () => original.buffer), /Temporary upload failure/);
   assert.equal(records.size, 0);
-  const results = await Promise.all([
+  const [checksum, concurrentChecksum] = await Promise.all([
     preservePdf(env, key, 'offer-v1', async () => original.buffer),
-    preservePdf(env, key, 'offer-v1', async () => new TextEncoder().encode('%PDF another version').buffer),
+    preservePdf(env, key, 'offer-v1', async () => alternate.buffer),
   ]);
-  const checksum = createHash('sha256').update(original).digest('hex');
-  assert.deepEqual(results, [checksum, checksum]);
+  assert.equal(concurrentChecksum, checksum);
   assert.equal(records.size, 1);
-  assert.equal(await new Response(await officialPdf(env, key, checksum)).text(), '%PDF demo');
+  const archived = Buffer.from(await new Response(await officialPdf(env, key, checksum)).arrayBuffer());
+  assert.ok(archived.equals(original) || archived.equals(alternate));
+  assert.equal(createHash('sha256').update(archived).digest('hex'), checksum);
+
+  const retriedChecksum = await preservePdf(env, key, 'offer-v1', async () => assert.fail('An archived PDF must not be rendered again'));
+  assert.equal(retriedChecksum, checksum);
+  assert.deepEqual(Buffer.from(await new Response(await officialPdf(env, key, checksum)).arrayBuffer()), archived);
   await assert.rejects(officialPdf(env, key, 'wrong'), /temporarily unavailable/);
 });
 
@@ -110,6 +126,21 @@ test('official issuance requires a private company signature while drafts skip i
   assert.equal(reads, 1);
 });
 
+test('the legacy demo signature renders transparently only in the local emulator', async () => {
+  const { loadIssuanceSignature } = await import('../worker/documentBrand');
+  const fixture = 'iVBORw0KGgoAAAANSUhEUgAAACAAAAAICAIAAAAX52r4AAAAFklEQVR4nGMQUXCgKWIYtWDUgsFvAQCxSXQB2OwqHAAAAABJRU5ErkJggg==';
+  const image = Uint8Array.from(atob(fixture), character => character.charCodeAt(0));
+  const env = {
+    DIRECTOR_SIGNATURE_KEY: 'private/signatures/local-test.png',
+    DOCUMENTS: { async get() { return { size: image.length, arrayBuffer: async () => image.buffer }; } },
+  } as unknown as import('../worker/environment').Env;
+  const demo = { ...env, LOCAL_DEMO: 'true', FIREBASE_PROJECT_ID: 'demo-ah-portal', FIREBASE_AUTH_EMULATOR: 'http://127.0.0.1:9191' };
+  const transparent = await loadIssuanceSignature(demo, false);
+  assert.equal(transparent?.[19], 1);
+  assert.equal(transparent?.[23], 1);
+  assert.deepEqual(await loadIssuanceSignature(env, false), image);
+});
+
 import { blockIfSoon, sectionOfRequest } from '../worker/features';
 test('held sections are refused for every role, other addresses stay open', () => {
   const env = {} as never;
@@ -119,6 +150,17 @@ test('held sections are refused for every role, other addresses stay open', () =
   assert.equal(sectionOfRequest('/api/employees', 'GET'), null);
   assert.equal(sectionOfRequest('/api/employees/DEMO-001', 'GET'), 'employees');
   assert.equal(sectionOfRequest('/api/overview', 'GET'), null);
+  const held = ['political-survey-telecaller', 'credentials', 'performance', 'reports',
+    'leave-requests', 'profile-corrections', 'templates', 'audit'];
+  for (const path of ['/api/modules/political-survey-telecaller', '/api/modules/credentials',
+    '/api/modules/performance', '/api/modules/reports', '/api/leave-requests', '/api/leave-policy',
+    '/api/profile-corrections', '/api/templates', '/api/system/audit']) {
+    assert.throws(() => blockIfSoon(env, path, 'GET', held), /coming soon/i);
+  }
+  for (const path of ['/api/templates/published', '/api/modules/field-survey', '/api/office-hours',
+    '/api/break-policy', '/api/staff-access', '/api/modules/attendance']) {
+    assert.doesNotThrow(() => blockIfSoon(env, path, 'GET', held));
+  }
   // The agreement form reads its project list from its own options address, so holding Projects does not break it.
   assert.equal(sectionOfRequest('/api/modules/agreements/options', 'GET'), 'agreements');
   assert.doesNotThrow(() => blockIfSoon(env, '/api/modules/agreements/options', 'GET', ['projects', 'government', 'payslips', 'experience', 'credentials', 'attendance', 'performance', 'reports']));
@@ -543,7 +585,7 @@ test('database backup captures audit, attendance metadata and empty collections 
   assert.equal(await db.backupSnapshot(backupCollections), null);
 });
 
-test('a held government project is excluded from open project selectors and assigned Field scope', async () => {
+test('released government projects appear in project selectors and held projects are excluded from Field scope', async () => {
   const { env } = stand_in();
   const db = database(env);
   const admin = { uid: 'admin', displayName: 'Admin', role: 'admin' as const, projectIds: [], active: true };
@@ -555,6 +597,41 @@ test('a held government project is excluded from open project selectors and assi
   for (const staff of [admin, field]) {
     const response = await moduleApi(new Request('https://example.test/api/modules/projects/options'), env, staff);
     const result = await response.json() as { projects: { id: string }[] };
-    assert.deepEqual(result.projects.map(project => project.id), ['released']);
+    assert.deepEqual(result.projects.map(project => project.id), ['released', 'held']);
   }
+  assert.deepEqual(await visibleProjects(db, field, ['government']), ['released']);
+});
+
+
+test('the JioFiber retainership requires a reference and a positive target and renders the saved terms', async () => {
+  const { jioFiberRetainerRole, moduleSchemas } = await import('../shared/modules');
+  const { sampleAgreement } = await import('../documents/templateSamples');
+  const { documentContent } = await import('../documents/operationsPdf');
+  const record = sampleAgreement(jioFiberRetainerRole);
+  const input = { ...record.input, monthlyActivationTarget: 290, monthlyBase: 1_250_000 };
+  assert.equal(moduleSchemas.agreements.safeParse(input).success, true);
+  const manual = { ...input, particulars: { ...input.particulars!, code: '' } };
+  assert.equal(moduleSchemas.agreements.safeParse(manual).success, true);
+  assert.equal(moduleSchemas.agreements.safeParse({ ...manual, position: 'Sales Manager' }).success, false);
+  for (const invalid of [{ agreementReference: undefined }, { monthlyActivationTarget: 0 }, { monthlyActivationTarget: 1.5 }, { monthlyBase: 0 }]) {
+    assert.equal(moduleSchemas.agreements.safeParse({ ...input, ...invalid }).success, false);
+  }
+  const { agreementSection } = await import('../documents/templates');
+  const document = documentContent({ ...record, input }, {
+    [agreementSection(jioFiberRetainerRole, 'opening')]: ['Changed wording'],
+    'agreement.extra': ['Extra clause\nChanged wording'],
+  });
+  assert.equal(document.title, 'RETAINERSHIP AGREEMENT — JIOFIBER TELECALLING');
+  const pdf = document.agreement;
+  assert.ok(pdf);
+  assert.match(pdf.roleTerms[0].lines[0], /12,500/);
+  assert.match(pdf.roleTerms[0].lines[0], /290/);
+  assert.match(pdf.roleTerms[1].lines[0], /official backend report received from the client\/backend/);
+  assert.match(pdf.roleTerms[2].lines[0], /1,00,000/);
+  assert.ok(pdf.particulars.some(([label, value]) => label === 'Agreement Ref. No.' && value === input.agreementReference));
+  assert.equal(pdf.policy.length, 6);
+  assert.match(pdf.opening, /^This Retainership Agreement/);
+  assert.match(pdf.acceptance, /^Retainer Acceptance Declaration:/);
+  assert.equal(pdf.settlement.length, 1);
+  assert.equal(moduleSchemas.agreements.safeParse(sampleAgreement('HR / Talent Acquisition').input).success, true);
 });

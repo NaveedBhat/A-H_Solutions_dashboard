@@ -2,7 +2,7 @@ import { PortalSelect } from './PortalSelect';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { CircleCheck, FilePenLine, Scale, ShieldCheck } from 'lucide-react';
 import { businessDate } from '../shared/domain';
-import { allGovernmentProjectsId, allGovernmentProjectsLabel, governmentAgreementRole, agreementParticulars, agreementRoles, bloodGroups, type AgreementParticulars, type AgreementRole as Role, type DesignationTemplate, type DesignationTemplateInput, type ModuleRecord } from '../shared/modules';
+import { allGovernmentProjectsId, allGovernmentProjectsLabel, governmentAgreementRole, jioFiberRetainerRole, jioFiberRetainerDesignation, jioFiberRetainerWorkMode, agreementParticulars, agreementRoles, bloodGroups, type AgreementParticulars, type AgreementRole as Role, type DesignationTemplate, type DesignationTemplateInput, type ModuleRecord } from '../shared/modules';
 import { AgreementCompensation, collectCompensation, compensationDefaults, compensationTemplates } from './AgreementCompensation';
 import { DesignationTemplateDialog } from './DesignationTemplateDialog';
 import type { ModuleOptions } from './ModuleForm';
@@ -57,10 +57,13 @@ export function AgreementForm({ existing, options, busy, loadEmployee, createDes
   const [projectId, setProjectId] = useState(input?.projectId ?? (governmentOnly ? allGovernmentProjectsId : ''));
   const [amounts, setAmounts] = useState<Record<string, Record<string, string>>>(() => input
     ? { [choiceId]: compensationDefaults(role, input) } : {});
+  const [agreementReference, setAgreementReference] = useState(input?.agreementReference ?? '');
   const [loadingEmployee, setLoadingEmployee] = useState(false);
   const [employeeError, setEmployeeError] = useState('');
   const government = role === 'Operation Head (Government Projects)';
   const developer = role === 'Full Stack Web Developer';
+  const retainership = role === jioFiberRetainerRole;
+  const retainerProject = options.projects.find(project => project.module !== 'government' && /jio\s*fiber.*telecall/i.test(project.label));
   const projects = options.projects.filter(project => (project.module === 'government') === government);
   const selectedProject = projects.some(project => project.id === projectId) ? projectId : governmentOnly ? allGovernmentProjectsId : '';
   const currentAmounts = amounts[choiceId] ?? compensationDefaults(role, choice.compensation);
@@ -68,6 +71,10 @@ export function AgreementForm({ existing, options, busy, loadEmployee, createDes
   function selectChoice(id: string, position: Role) {
     setChoiceId(id);
     if (position === 'Full Stack Web Developer') setParticulars(withTechnicalDefaults);
+    if (position === jioFiberRetainerRole) {
+      setAgreementReference(previous => previous || `AHS/JF/RET/${businessDate().slice(0, 4)}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`);
+      if (retainerProject) setProjectId(retainerProject.id);
+    }
   }
 
   async function autofill(id: string) {
@@ -84,7 +91,7 @@ export function AgreementForm({ existing, options, busy, loadEmployee, createDes
       setEmployeeId(id);
       const person = employee.particulars;
       setParticulars(developer ? withTechnicalDefaults(person) : person);
-      setProjectId(employee.projectId ?? '');
+      setProjectId((retainership ? retainerProject?.id : undefined) ?? employee.projectId ?? '');
     } catch (failure) {
       setEmployeeError((failure as Error).message);
     } finally {
@@ -100,6 +107,7 @@ export function AgreementForm({ existing, options, busy, loadEmployee, createDes
       ...collectCompensation(role, currentAmounts), employeeId: employeeId || undefined, projectId: selectedProject, date: data.get('date'), position: role,
       particulars: developer || existing ? particulars : { ...particulars, designation: '', department: '', dateOfBirth: '', technicalScope: '' },
       customDesignation: choice.name === role ? undefined : choice.name,
+      agreementReference: retainership ? agreementReference : undefined,
     }, revising ? String(data.get('revisionReason') ?? '').trim() : undefined);
   }
 
@@ -122,7 +130,7 @@ export function AgreementForm({ existing, options, busy, loadEmployee, createDes
       {employeeError && <p className="error" role="alert">{employeeError}</p>}
       {governmentOnly ? <section className="payslip-net"><div><strong>Government Projects Terms</strong><small>Fixed 35% net profit share across all government projects. No probation. Covers manpower planning, cost and resource estimates, hiring, and team management.</small></div></section> : <><fieldset className="agreement-role-picker" disabled={loadingEmployee}>
         <legend>Role / Designation Template</legend>
-        <div>{choices.map(item => <label key={item.id}>
+        <div>{choices.map(item => <label key={item.id} className={item.position === jioFiberRetainerRole ? 'agreement-wide' : undefined}>
           <input type="radio" name="designation-template" value={item.id} checked={choiceId === item.id}
             onChange={() => selectChoice(item.id, item.position)}/>
           <span><strong>{item.name}</strong><small>{compensationTemplates[item.position].description}</small></span>
@@ -134,7 +142,9 @@ export function AgreementForm({ existing, options, busy, loadEmployee, createDes
       </>}
       <div className="agreement-particulars">
         {detail('name', 'Employee Full Name', { placeholder: 'e.g. Tariq Ahmad', required: true })}
-        {detail('code', 'Employee ID', { placeholder: 'e.g. AH-EMP-0102', required: true, maxLength: 80 })}
+        {detail('code', retainership ? 'Employee ID (optional)' : 'Employee ID', { placeholder: 'e.g. AH-EMP-0102', required: !retainership, maxLength: 80 })}
+        {retainership && <label>Agreement reference<input value={agreementReference} onChange={event => setAgreementReference(event.target.value)}
+          required maxLength={80} pattern="[A-Za-z0-9][A-Za-z0-9\/._\-]*" /></label>}
         {detail('joiningDate', 'Joining Date', { type: 'date', required: true })}
         <label>Issue Date<input type="date" name="date" defaultValue={input?.date ?? businessDate()} required/></label>
         {detail('phone', 'Phone Number', { type: 'tel', placeholder: '+91 98XXXXXXXX', maxLength: 32 })}
@@ -152,8 +162,10 @@ export function AgreementForm({ existing, options, busy, loadEmployee, createDes
         <div className="portal-select-field"><span>Assigned Project</span><PortalSelect label="Assigned Project" value={selectedProject} required onChange={value => setProjectId(value)}>
           {governmentOnly ? <option value={allGovernmentProjectsId}>{allGovernmentProjectsLabel}</option> : <option value="">Select project</option>}{projects.map(project => <option key={project.id} value={project.id}>{project.label}</option>)}
         </PortalSelect></div>
+        {retainership && <><label>Designation<input value={choice.name === role ? jioFiberRetainerDesignation : choice.name} readOnly/></label>
+          <label>Work mode<input value={jioFiberRetainerWorkMode} readOnly/></label></>}
         {governmentOnly && <label className="agreement-wide">Role / Designation<input readOnly value={governmentAgreementRole}/></label>}
-        {(!governmentOnly && (developer || Boolean(existing && (particulars.dateOfBirth || particulars.designation || particulars.department || particulars.technicalScope)))) && <>
+        {(!governmentOnly && !retainership && (developer || Boolean(existing && (particulars.dateOfBirth || particulars.designation || particulars.department || particulars.technicalScope)))) && <>
           <div className="form-grid agreement-wide">
             {detail('dateOfBirth', 'Date of Birth (DOB)', { type: 'date' })}
             {detail('designation', 'Designation', { placeholder: 'Software Engineer' })}

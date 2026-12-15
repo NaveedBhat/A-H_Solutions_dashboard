@@ -31,12 +31,16 @@ function asset(path: string) {
   return pending;
 }
 
+export async function companyStamp(user: User): Promise<Uint8Array> {
+  return new Uint8Array(await (await request(user, '/brand/stamp')).arrayBuffer());
+}
+
 /** The published wording of every document. Never skipped: an official copy must always use the wording that is currently approved. */
 export async function publishedWording(user: User): Promise<TemplateSet> {
   return (await request(user, '/templates/published')).json() as Promise<TemplateSet>;
 }
 
-export async function buildPdf(doc: PdfDocument, draft: boolean, signature?: Uint8Array, templates?: TemplateSet | Promise<TemplateSet>): Promise<ArrayBuffer> {
+export async function buildPdf(doc: PdfDocument, draft: boolean, signature?: Uint8Array, templates?: TemplateSet | Promise<TemplateSet>, stamp?: Uint8Array): Promise<ArrayBuffer> {
   const [{ documentLogoPath }, { documentFontPaths }, wording, renderer] = await Promise.all([
     import('../documents/letterhead'), import('../documents/typefaces'), templates,
     doc.kind === 'offers' ? import('../documents/offerPdf') : import('../documents/operationsPdf'),
@@ -45,8 +49,8 @@ export async function buildPdf(doc: PdfDocument, draft: boolean, signature?: Uin
     asset(documentLogoPath),
     doc.record.template?.endsWith('-v2') ? Promise.all(documentFontPaths.map(asset)) as Promise<[Uint8Array, Uint8Array]> : undefined,
   ]);
-  if (doc.kind === 'offers' && 'renderOffer' in renderer) return renderer.renderOffer(doc.record, logo, draft, signature, fonts, wording);
-  if (doc.kind === 'module' && 'renderOperationsPdf' in renderer) return renderer.renderOperationsPdf(doc.record, logo, draft, signature, fonts, wording);
+  if (doc.kind === 'offers' && 'renderOffer' in renderer) return renderer.renderOffer(doc.record, logo, draft, signature, fonts, wording, stamp);
+  if (doc.kind === 'module' && 'renderOperationsPdf' in renderer) return renderer.renderOperationsPdf(doc.record, logo, draft, signature, fonts, wording, stamp);
   throw new Error('The document renderer could not be loaded.');
 }
 
@@ -69,8 +73,12 @@ const hex = (buffer: ArrayBuffer) => Array.from(new Uint8Array(buffer), byte => 
  * is built here and uploaded. Safe to repeat: a retry resumes the same reservation and never issues the document twice.
  */
 export async function finishIssue<T extends Offer | ModuleRecord>(user: User, doc: PdfDocument): Promise<T> {
-  const signature = new Uint8Array(await (await request(user, '/brand/signature')).arrayBuffer());
-  const bytes = await buildPdf(doc, false, signature, await publishedWording(user));
+  const [signature, stamp, wording] = await Promise.all([
+    request(user, '/brand/signature').then(async response => new Uint8Array(await response.arrayBuffer())),
+    companyStamp(user),
+    publishedWording(user),
+  ]);
+  const bytes = await buildPdf(doc, false, signature, wording, stamp);
   const checksum = hex(await crypto.subtle.digest('SHA-256', bytes));
   const response = await fetch('/api' + basePath(doc) + '/file', {
     method: 'POST',

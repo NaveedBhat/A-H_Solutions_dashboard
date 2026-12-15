@@ -1,4 +1,4 @@
-import { loadDocumentFonts, loadDocumentLogo, loadIssuanceSignature } from './documentBrand';
+import { loadCompanyStamp, loadDocumentFonts, loadDocumentLogo, loadIssuanceSignature } from './documentBrand';
 import { checkUploadedPdf, mirrorPdf, preservePdf, type UploadedPdf } from './archive';
 import { HttpError } from './http';
 import { renderOffer } from '../documents/offerPdf';
@@ -18,12 +18,14 @@ export function audit(actor: Pick<Staff, 'uid'>, action: string, recordId: strin
 }
 
 export async function offerBytes(env: Env, req: Request, offer: Offer, draft: boolean) {
-  const [logo, signature, fonts] = await Promise.all([
+  const [logo, signature, fonts, stamp, templates] = await Promise.all([
     loadDocumentLogo(env, req.url),
     loadIssuanceSignature(env, draft),
     loadDocumentFonts(env, req.url, offer.template),
+    loadCompanyStamp(env, draft),
+    publishedTemplates(database(env)),
   ]);
-  return renderOffer(offer, logo, draft, signature, fonts, await publishedTemplates(database(env)));
+  return renderOffer(offer, logo, draft, signature, fonts, templates, stamp);
 }
 
 export async function applyOfferAction(env: Env, req: Request, staff: Staff, id: string, action: OfferAction, uploaded?: UploadedPdf) {
@@ -35,7 +37,7 @@ export async function applyOfferAction(env: Env, req: Request, staff: Staff, id:
   if (stored.data.state === 'issued') return stored.data;
   const now = new Date().toISOString();
 
-  if (action !== 'issue') {
+  if (next !== 'issuing') {
     const offer = { ...stored.data, state: next, updatedAt: now, ...(action === 'approve' ? { approvedBy: staff.uid } : {}) };
     await db.commit([
       { collection: offersCollection, id, updateTime: stored.updateTime, data: offer },
@@ -48,11 +50,16 @@ export async function applyOfferAction(env: Env, req: Request, staff: Staff, id:
     throw new HttpError(403, 'Official issuance is disabled until the offer template is approved for production.');
   }
 
-  if (stored.data.state === 'approved') {
-    const reservation = { ...stored.data, state: 'issuing', issuedAt: now, issuedBy: staff.uid, updatedAt: now };
+  const approving = stored.data.state === 'draft' || stored.data.state === 'review';
+  if (stored.data.state !== 'issuing') {
+    const reservation = {
+      ...stored.data, state: 'issuing', issuedAt: now, issuedBy: staff.uid, updatedAt: now,
+      ...(approving ? { approvedBy: staff.uid } : {}),
+    };
     try {
       await db.commit([
         { collection: offersCollection, id, updateTime: stored.updateTime, data: reservation },
+        ...(approving ? [audit(staff, 'approved', id)] : []),
         audit(staff, 'reserve-issuance', id),
       ]);
     } catch (error) {

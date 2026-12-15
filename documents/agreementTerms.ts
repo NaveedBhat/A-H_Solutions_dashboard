@@ -1,4 +1,5 @@
 import { Agreement, HRProjectScope } from './agreementTypes';
+import { jioFiberRetainerRole, jioFiberRetainerDesignation, jioFiberRetainerWorkMode } from '../shared/modules';
 import { formatINR, formatLongDate } from './agreementFormat';
 
 export interface AgreementClause {
@@ -10,6 +11,33 @@ export interface CompanyPolicyItem {
   heading: string;
   text: string;
 }
+
+export const JIOFIBER_RETAINER_POLICY: CompanyPolicyItem[] = [
+  {
+    heading: '1. Confidentiality & Non-Disclosure (NDA):',
+    text: 'All company leads, customer contact numbers, JioFiber onboarding credentials, KYC documents, project payout terms, and internal trackers are strictly confidential and must never be leaked or shared during or after this retainership.',
+  },
+  {
+    heading: '2. Official Backend Report Validity (Personal Sheet for Maintenance Only):',
+    text: 'Only the official backend report received from the client/backend is valid for determining the actual activation count. Any personal sheet, Excel file, or report maintained by the employee/retainer is solely for their own maintenance/tracking and is NOT valid as the actual or payable activation count.',
+  },
+  {
+    heading: '3. Code of Conduct & Supreme Court Legal Jurisdiction:',
+    text: 'Retainer shall maintain professional telecalling etiquette, genuine customer consent, and ethical conduct at all times. This Agreement and any legal process or dispute fall strictly under the Supreme Court of India legal framework.',
+  },
+  {
+    heading: '4. Work From Home Discipline & Authentic Daily Reporting:',
+    text: 'Consistent daily telecalling hours, genuine customer follow-ups, and truthful status updates are mandatory. Absenteeism, unapproved call dodging, or false reporting impacts standing and eligibility.',
+  },
+  {
+    heading: '5. Zero Tolerance Policy (ZTP), Goodwill Protection & INR 1,00,000 Claim:',
+    text: "Any fake customer onboarding, fake/manipulated/AI screenshots, fabricated leads/details, or dishonest act harming A&H Solutions' goodwill, reputation, or client relationships triggers immediate Zero Tolerance Policy (ZTP)-resulting in zero payout, immediate termination, and a financial claim/penalty of up to INR 1,00,000.",
+  },
+  {
+    heading: '6. Policy Compliance & Legal Enforcement:',
+    text: 'Compliance with all Company policies, Jio project SOPs, and verification standards is a mandatory condition of retainership. Proven violations authorize immediate hold/forfeiture of dues and legal recovery up to INR 1,00,000 under applicable Indian law.',
+  },
+];
 
 export const COMPANY_POLICY_POINTS: CompanyPolicyItem[] = [
   {
@@ -574,6 +602,43 @@ export function getAgreementTemplate(
       : 'Jio Fiber');
   const joinedFormatted = formatLongDate(agreement.joiningDate);
   const issuedFormatted = formatLongDate(agreement.issueDate);
+  if (agreement.agreementRole === jioFiberRetainerRole) {
+    const name = wordingValue('employeeName', agreement.employeeName);
+    const designation = wordingValue('designation', agreement.designation || jioFiberRetainerDesignation);
+    const project = wordingValue('project', projectLabel);
+    const reference = wordingValue('agreementReference', agreement.agreementReference ?? '');
+    const workMode = wordingValue('workMode', jioFiberRetainerWorkMode);
+    const pay = wordingValue('targetPayout', formatINR(agreement.salaryAmount));
+    const target = wordingValue('monthlyActivationTarget', (agreement.monthlyActivationTarget ?? 0).toLocaleString('en-IN'));
+    return {
+      documentHeadingLeft: 'RETAINERSHIP AGREEMENT', documentHeadingRight: 'JIOFIBER TELECALLING',
+      documentSubtitle: 'A&H Solutions • Project Engagement Terms',
+      openingParagraph: `This Retainership Agreement ("Agreement") is issued on ${wordingValue('issueDate', issuedFormatted)} between A&H Solutions (Srinagar, Jammu & Kashmir, India) and ${name} (Agreement Ref. No.: ${reference}), effective from Date of Joining ${wordingValue('joiningDate', joinedFormatted)}, engaging you as ${designation} for the ${project} (${workMode}) with a target-linked monthly compensation of ${pay} upon achieving ${target} valid client/backend-verified activations.`,
+      page1Clauses: [
+        {
+          title: '1. Project Engagement, Work From Home & Monthly Target Structure',
+          body: `You are engaged on a retainership basis as ${designation} under ${project} (${workMode}). Your target-linked monthly compensation is ${pay} upon achieving ${target} valid client/backend-verified activations within the monthly billing cycle, executed strictly with authentic customer consent and verified lead hygiene.`,
+        },
+        {
+          title: '2. Official Client/Backend Report Policy (Personal Sheet for Maintenance Only)',
+          body: 'Only the official backend report received from the client/backend is valid for determining the actual activation count. Any personal sheet, Excel tracker, call log screenshot, or self-maintained report kept by the employee/retainer is strictly for their own personal maintenance and self-tracking only and is NOT valid as the actual or payable activation count.',
+        },
+        {
+          title: '3. Zero Tolerance Policy (ZTP), Goodwill Protection & INR 1,00,000 Claim / Penalty',
+          body: "Any fake customer onboarding, fake/manipulated/AI screenshots, fabricated leads or subscriber details, false reporting, or any fraudulent/dishonest act during the activation process that harms A&H Solutions' goodwill, reputation, or client/partner relationships triggers immediate Zero Tolerance Policy (ZTP) action. Under ZTP for such proven violations, NO payout or compensation shall be payable for the affected/fraudulent activity, and A&H Solutions reserves the full right to raise a financial claim / penalty of up to INR 1,00,000 (Rupees One Lakh) against the defaulting individual for damages, client escalations, and goodwill/operational loss in accordance with applicable law.",
+        },
+      ],
+      companyPolicyTitle: 'COMPANY POLICY:', companyPolicyPoints: JIOFIBER_RETAINER_POLICY,
+      payoutProcessTitle: 'OFFICIAL BACKEND VERIFICATION, ZTP & SETTLEMENT TERMS',
+      payoutProcessParagraphs: [
+        '1. Sole Reliance on Official Client/Backend Report: Actual and payable activation counts are governed strictly and exclusively by the official backend report received from the client/backend. Any personal sheet/report maintained by the employee/retainer is solely for personal maintenance and holds zero validity for actual activation count or payout settlement.',
+        "2. Zero Tolerance Policy & INR 1,00,000 Recovery Right: Any detected fake onboarding, AI/manipulated screenshot, fabricated customer entry, or conduct damaging A&H Solutions' brand goodwill results in immediate termination under ZTP, complete forfeiture of affected/pending payouts, and Company right to pursue recovery of up to INR 1,00,000 (Rupees One Lakh) for client escalation, damages, and goodwill loss under Indian law.",
+      ],
+      acknowledgementParagraph: `Retainer Acceptance Declaration: I, ${name}, confirm that I have read, understood, and voluntarily accept this JioFiber Telecalling Retainership Agreement (${pay} target-linked monthly compensation for ${target} valid client/backend-verified activations, ${workMode}). I expressly agree that any personal sheet/report maintained by me is solely for my own maintenance and is NOT valid for actual count, as only the official backend report received from the client/backend is valid, and I accept the Zero Tolerance Policy (ZTP) including zero payout and liability up to INR 1,00,000 for fake onboarding, fake/AI screenshots, or goodwill damage.`,
+      compensationSummaryLabel: pay, profitShareSummaryLabel: '',
+    };
+  }
+
   const salaryText = formatSalarySummary(agreement);
   const pct = Number(agreement.profitSharePercent) || 0;
   const notes = agreement.salaryNotes?.trim();

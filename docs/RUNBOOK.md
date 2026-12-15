@@ -59,7 +59,7 @@ Open `shared/release.ts`. The list `comingSoon` holds back sections for everyone
 
 - Hold a section: put its name in the list, for example `['payslips', 'offers']`.
 - Open it again: delete its name.
-- Run `npm run deploy` from the dashboard project, then check `/api/health` on the live domain. Its `heldSections` should match the list you deployed. Names: employees, projects, government, offers, agreements, payslips, experience, letterhead, credentials, attendance, performance, reports.
+- Run `npm run deploy` from the dashboard project, then check `/api/health` on the live domain. Its `heldSections` should match the list you deployed. See `shared/features.ts` for the release-switch keys.
 
 ## Deploying a change
 

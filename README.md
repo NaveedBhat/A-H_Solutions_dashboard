@@ -24,6 +24,10 @@ The local seed script installs a synthetic signing image for browser tests. To p
 
 Demo identities are `admin@example.test`, `hr@example.test`, `payroll@example.test`, and `field@example.test`. The local-only password is `LocalPreview26!`. Provision production staff separately.
 
+## Staff dashboard access
+
+Staff sign-in and Staff access support Administrator and HR. Administrators manage all released modules, approve and issue documents, run payroll, and administer access. HR manages employee records, prepares and submits documents, works with attendance and performance records, and can read project and operations reports. HR navigation shows the pages available to that role. Existing Field and Payroll identities retain their scoped API access and are excluded from staff dashboard sign-in and Staff access.
+
 ## Workflows
 
 - **Overview** shows role-filtered review queues and the latest issued documents.
@@ -64,7 +68,7 @@ node --import tsx scripts/render-operations-samples.ts /tmp/ah-portal-pdf-check
 1. Confirm the dedicated Firebase project and Cloudflare account for `dashboard.ahsolutions.in`. Create the D1 database (`wrangler d1 create ah-dashboard`), put its id in `wrangler.jsonc`, and apply the schema with `npm run db:migrate`. The browser never talks to the database: every read and write goes through the Worker.
 2. Enable Firebase email/password authentication and authorize the dashboard domain. Create each approved staff account and its role record with `node scripts/seed-staff.mjs email "Full Name" admin|hr|payroll` (it also emails them a link to choose their own password). For field users, provision through the portal so the assignment and identity match.
 3. Set `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, and `VITE_FIREBASE_PROJECT_ID` in the production build environment. Set `FIREBASE_PROJECT_ID` and `FIREBASE_SERVICE_ACCOUNT` in the Worker. Keep the service account in Worker secrets with access limited to the dedicated Firebase project and required identity operations. Exclude all emulator settings from production.
-4. Enable R2 in the intended Cloudflare account. Create private bucket `ah-dashboard-documents` and keep public access disabled. Store the approved signature in the bucket at a versioned key such as `private/signatures/ahmad-hassan-v1.png`. Set `DIRECTOR_SIGNATURE_KEY` to that key. Drafts show the company signature block with a blank signature line. Issuance requires the configured signature image. Previously issued PDFs retain their original bytes.
+4. Enable R2 in the intended Cloudflare account. Create private bucket `ah-dashboard-documents` and keep public access disabled. Store the approved signature in the bucket at a versioned key such as `private/signatures/ahmad-hassan-v1.png`. Set `DIRECTOR_SIGNATURE_KEY` to that key. Drafts show the company signature block with a blank signature line. Issuance requires the configured signature image. Previously issued PDFs retain their original bytes. Before deploying stamp support, upload the approved transparent company PNG to `ah-dashboard-documents/private/stamps/company-v1.png` using Wrangler with `--remote`. For local preview, use `ah-dashboard-local/private/stamps/company-v1.png` with `--local --env local`. Use `--file /absolute/path/to/stamp.png` and keep each bucket private. The local seed supplies a synthetic stamp when no stamp has been installed.
 5. Configure paired backups and rehearse the recovery procedure below. Use company-approved templates and payroll cases for acceptance. Set `OFFER_ISSUANCE_ENABLED=true` and `DOCUMENT_TEMPLATES_APPROVED=true` in the Worker only after the relevant sign-off.
 6. Run `npm run deploy` and attach the approved custom domain in Cloudflare. On the live domain, verify Firebase sign-in, project and role restrictions, issuance of approved synthetic PDFs, retrieval in a fresh session, and CPU usage during PDF generation before onboarding staff.
 

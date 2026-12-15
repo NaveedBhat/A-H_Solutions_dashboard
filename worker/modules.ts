@@ -489,12 +489,12 @@ export async function moduleApi(request: Request, env: Env, staff: Staff) {
   }
   if (id === 'options' && request.method === 'GET') {
     if (operation) {
-      ensure(key === 'agreements' && canCreateModule(key, staff.role), 404, 'Employee autofill is unavailable.');
+      ensure((key === 'agreements' || key === 'field-survey' || key === 'political-survey-telecaller') && canCreateModule(key, staff.role), 404, 'Employee autofill is unavailable.');
       const employee = await db.get<Employee>(employeeCollection, identifier.parse(operation));
       ensure(employee, 404, 'The selected employee was not found.');
       return json({ particulars: agreementParticulars(employee.data), projectId: employee.data.projectId });
     }
-    const needEmployees = !isFieldLeader(staff) && (['reports', 'attendance', 'performance', 'agreements', 'payslips', 'experience'].includes(key) ||
+    const needEmployees = !isFieldLeader(staff) && (['reports', 'attendance', 'performance', 'agreements', 'payslips', 'experience', 'field-survey', 'political-survey-telecaller'].includes(key) ||
       (staff.role === 'admin' && (key === 'projects' || key === 'government')));
     const held = heldSections(env);
     const scope = staff.role === 'field' ? await visibleProjects(db, staff, held) : null;
@@ -568,6 +568,8 @@ export async function moduleApi(request: Request, env: Env, staff: Staff) {
       ensure(payslip.period === (stored.data.input as ModuleInput<'payslips'>).period, 400, 'The payroll period cannot change on this draft.');
       Object.assign(data, await payslipFields(db, payslip, stored.data.employee!));
       guard.push(...await payrollWrite(db, payslip.period, Boolean(data.replacesId)));
+    } else if (key === 'field-survey' || key === 'political-survey-telecaller') {
+      data.title = moduleSchemas[key].parse(input).title;
     } else {
       const experience = moduleSchemas.experience.parse(input);
       ensure(experience.endDate >= stored.data.employee!.joiningDate && experience.date >= experience.endDate, 400, 'Check the joining, relieving and issue dates.');

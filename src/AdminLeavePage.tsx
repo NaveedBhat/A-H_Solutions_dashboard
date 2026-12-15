@@ -3,6 +3,7 @@ import type { User } from 'firebase/auth';
 import { CalendarCheck, CalendarDays, CircleCheck, CircleX, ClipboardCheck, HeartPulse, SlidersHorizontal, Wallet } from 'lucide-react';
 import { leaveStatus, type LeavePolicy, type LeaveRequest } from '../shared/employeeLeave';
 import { api } from './client';
+import { ReportButton } from './ReportButton';
 import { shortDate } from './ui';
 
 export function AdminLeavePage({ user }: { user: User }) {
@@ -55,6 +56,7 @@ export function AdminLeavePage({ user }: { user: User }) {
     <header className="admin-review-title">
       <span className="admin-review-icon" aria-hidden="true"><CalendarCheck size={21}/></span>
       <h1>Leave requests</h1>
+      <div className="admin-review-export"><ReportButton user={user} report="leave-requests"/></div>
     </header>
     {error && <p className="error" role="alert">{error}</p>}
     {message && <p className="module-notice" role="status">{message}</p>}

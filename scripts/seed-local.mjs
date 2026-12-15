@@ -33,6 +33,7 @@ for (const [email, displayName, role] of accounts) {
 const dir = mkdtempSync(join(tmpdir(), 'ah-local-seed-'));
 const sqlFile = join(dir, 'seed.sql');
 const pngFile = join(dir, 'test-signature.png');
+const stampFile = join(dir, 'existing-stamp.png');
 const persistence = process.argv[2] ? ['--persist-to', process.argv[2]] : [];
 const local = ['--local', '--env', 'local', ...persistence];
 try {
@@ -41,5 +42,11 @@ try {
   // A synthetic image in a dedicated local object. Company signatures use a separate object.
   writeFileSync(pngFile, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACAAAAAICAIAAAAX52r4AAAAFklEQVR4nGMQUXCgKWIYtWDUgsFvAQCxSXQB2OwqHAAAAABJRU5ErkJggg==', 'base64'));
   execFileSync('node_modules/.bin/wrangler', ['r2', 'object', 'put', 'ah-dashboard-local/private/signatures/local-test.png', ...local, '--file', pngFile], { stdio: 'inherit' });
+  const stampObject = 'ah-dashboard-local/private/stamps/company-v1.png';
+  try {
+    execFileSync('node_modules/.bin/wrangler', ['r2', 'object', 'get', stampObject, ...local, '--file', stampFile], { stdio: 'pipe' });
+  } catch {
+    execFileSync('node_modules/.bin/wrangler', ['r2', 'object', 'put', stampObject, ...local, '--file', pngFile], { stdio: 'inherit' });
+  }
 } finally { rmSync(dir, { recursive: true, force: true }); }
 console.info('Local accounts and synthetic signing image are ready.');

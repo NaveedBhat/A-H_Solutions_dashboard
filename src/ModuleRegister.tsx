@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { Archive, ArrowUpRight, CalendarCheck, CircleCheck, Download, FilePenLine, FileText, History, Plus, Pencil, Search, Trash2, X } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { businessDate, documentStatus, formatMoney, type OfferAction, type Staff } from '../shared/domain';
+import { isSurveyLetterModule } from '../shared/fieldSurvey';
 import type { AgreementEmployee } from './AgreementForm';
 import { governmentAgreementRole, agreementRoles, attendanceStatuses, attendanceWorkLocations, formatWorkedHours, canCreateModule, canReadModule, isDocumentModule, isFieldLeader, type DesignationTemplate, type ModuleKey, type ModuleRecord } from '../shared/modules';
 import { useSearch } from './useSearch';
@@ -15,24 +16,28 @@ import { finishIssue, pdfBlob } from './pdfClient';
 import { ModuleForm, performanceAchievement, performancePercentage, performanceThreshold, type AttendanceClockStatus, type ModuleOptions } from './ModuleForm';
 import type { RevisionAction } from './DocumentRevision';
 import { ModuleDocument } from './ModuleDocument';
+import { PdfPreviewButton } from './PdfPreviewButton';
 export { ModuleDocument } from './ModuleDocument';
 import { PayrollRun } from './PayrollRun';
 import { Milestones, ProjectHistory } from './ProjectHistory';
 import { moduleCatalog, moduleStateLabels, recordValue } from './moduleCatalog';
 import { AgreementRegistryRow } from './AgreementRegistryRow';
+import { FieldSurveyRegistryRow } from './FieldSurveyRegistryRow';
 import { ProjectCards, ProjectForm } from './Projects';
 import { useDelete } from './DeleteRecord';
 import { ReportButton } from './ReportButton';
-import type { ReportKey } from './reports';
 
 const emptyPage = { items: [], next: null };
 const emptyOptions = { employees: [], projects: [] };
 const formatAttendanceDate = (date: string) => new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(date + 'T00:00:00Z'));
 const statusBadge = (state: ModuleRecord['state']) => <span className={'status ' + state}>{moduleStateLabels[state]}</span>;
 
-export function ModuleRegister({ module, user, staff, queue, openNewProject = false, governmentOnly = false, agreementHistory = false }: { module: ModuleKey; user: User; staff: Staff; queue: string; openNewProject?: boolean; governmentOnly?: boolean; agreementHistory?: boolean }) {
+export function ModuleRegister({ module, user, staff, queue, openNewProject = false, governmentOnly = false, agreementHistory = false, templateEditingHeld = false }: { module: ModuleKey; user: User; staff: Staff; queue: string; openNewProject?: boolean; governmentOnly?: boolean; agreementHistory?: boolean; templateEditingHeld?: boolean }) {
   const config = moduleCatalog[module];
   const agreementRegistry = module === 'agreements';
+  const fieldSurvey = isSurveyLetterModule(module);
+  const telecaller = module === 'political-survey-telecaller';
+  const compactDocumentRegistry = agreementRegistry || fieldSurvey;
   const projects = module === 'projects';
   const experience = module === 'experience';
   const payslips = module === 'payslips';
@@ -46,6 +51,7 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
   const [data, setData] = useState<PageResult<ModuleRecord>>(emptyPage);
   const [options, setOptions] = useState<ModuleOptions>(emptyOptions);
   const [selected, setSelected] = useState<ModuleRecord | null>(null);
+  const [previewOnly, setPreviewOnly] = useState(false);
   const viewingSample = Boolean(selected && selected.localReference);
   const [form, setForm] = useState<'create' | 'edit' | null>(() => openNewProject && module === 'projects' && canCreateModule(module, staff.role) ? 'create' : null);
   const [loading, setLoading] = useState(allowed);
@@ -186,7 +192,8 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
     });
   }
 
-  function openRecord(record: ModuleRecord) {
+  function openRecord(record: ModuleRecord, preview = false) {
+    setPreviewOnly(preview);
     setError(''); setNotice(''); setSelected(record); setForm(null);
     if (credentials) requestAnimationFrame(() => document.querySelector('.credentials-detail')?.scrollIntoView({ block: 'start' }));
     if (staff.role === 'admin' && ['projects', 'government', 'credentials'].includes(module)) {
@@ -227,6 +234,7 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
   }
 
   function closeDocument() {
+    setPreviewOnly(false);
     setSelected(null);
     if (agreementRegistry) requestAnimationFrame(() => {
       registry.current?.focus({ preventScroll: true });
@@ -252,9 +260,16 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
     void mutate(async () => {
       let updated = await api<ModuleRecord>(user, `${path}/${id}/action`, { action, ...(projectId ? { projectId } : {}) });
       // The server reserved the issue; the official PDF is built here and uploaded to complete it.
-      if (action === 'issue' && updated.state === 'issuing' && isDocumentModule(updated.module)) updated = await finishIssue<ModuleRecord>(user, { kind: 'module', record: updated });
+      if (updated.state === 'issuing' && isDocumentModule(updated.module)) {
+        try {
+          updated = await finishIssue<ModuleRecord>(user, { kind: 'module', record: updated });
+        } catch (error) {
+          upsert(updated);
+          throw error;
+        }
+      }
       upsert(updated);
-      setNotice('Record updated.');
+      setNotice(updated.state === 'issued' ? 'Document issued.' : 'Record updated.');
     });
   }
 
@@ -337,11 +352,11 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
   if (!allowed) return <p className="error" role="status">Your role cannot access this register.</p>;
 
   return <>
-    <div className={agreementRegistry || certificateRegister || performance || attendance || credentials ? "module-intro employee-intro agreement-intro" : "module-intro"}><div>{agreementRegistry && <h1>{governmentOnly ? 'Government Projects Agreements' : 'Agreements'}</h1>}{experience && <h1>Experience &amp; Relieving Letters</h1>}{credentials && <h1>Team Leader (TL) &amp; ASM Dashboard Credentials</h1>}{attendance && <h1 className="attendance-heading"><CalendarCheck size={21} aria-hidden="true"/> Daily Attendance</h1>}{performance && <h1>Performance Tracking &amp; Targets</h1>}{payslips && <h1>Payroll &amp; Monthly Payslips</h1>}{projects && <h1 className="project-heading">Company Projects &amp; Campaigns</h1>}<p>{governmentOnly ? 'Executive agreements with fixed 35% net profit share and no probation.' : performance ? 'Monitor monthly target achievement against the 80% threshold by employee, project, and reporting manager.' : config.description}</p></div><div className="actions">
+    <div className={fieldSurvey || agreementRegistry || certificateRegister || performance || attendance || credentials ? "module-intro employee-intro agreement-intro" : "module-intro"}><div>{agreementRegistry && <h1>{governmentOnly ? 'Government Projects Agreements' : 'Agreements'}</h1>}{fieldSurvey && <h1>{config.title}</h1>}{experience && <h1>Experience &amp; Relieving Letters</h1>}{credentials && <h1>Team Leader (TL) &amp; ASM Dashboard Credentials</h1>}{attendance && <h1 className="attendance-heading"><CalendarCheck size={21} aria-hidden="true"/> Daily Attendance</h1>}{performance && <h1>Performance Tracking &amp; Targets</h1>}{payslips && <h1>Payroll &amp; Monthly Payslips</h1>}{projects && <h1 className="project-heading">Company Projects &amp; Campaigns</h1>}<p>{governmentOnly ? 'Executive agreements with fixed 35% net profit share and no probation.' : performance ? 'Monitor monthly target achievement against the 80% threshold by employee, project, and reporting manager.' : config.description}</p></div><div className="actions">
       {governmentOnly && <span className="status">{data.items.length}{data.next ? ' +' : ''} saved</span>}
       {governmentOnly && <a className="button" href="#government?records=1">Project records &amp; milestones</a>}
-      {agreementRegistry && staff.role === 'admin' && <a className="button" href="#templates?doc=agreement"><FilePenLine size={17}/> Edit template wording</a>}
-      {!monthlyAttendance && <ReportButton user={user} report={governmentOnly ? 'government-agreements' : (module as ReportKey)}/>}
+      {agreementRegistry && staff.role === 'admin' && !templateEditingHeld && <a className="button" href="#templates?doc=agreement"><FilePenLine size={17}/> Edit template wording</a>}
+      {!monthlyAttendance && <ReportButton user={user} report={governmentOnly ? 'government-agreements' : module}/>}
       {!governmentOnly && !certificateRegister && !performance && !attendance && !credentials && canCreateModule(module, staff.role) && <button className="button primary" disabled={busy} onClick={() => startForm('create')}><Plus size={17}/>{config.create}</button>}
       {attendance && !monthlyAttendance && canCreateModule(module, staff.role) && <button className="button primary" disabled={busy} onClick={() => startForm('create')}><Plus size={16}/> Record an exception</button>}
     </div></div>
@@ -371,11 +386,11 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
       codes={options.projects.map(project => project.code)} busy={busy || loading} onSave={save}
       onCancel={() => { setForm(null); setSelected(null); }}/> : <ModuleForm attendanceClock={attendance ? attendanceClock : undefined} directAttendanceEdit={directAttendanceEdit} loadBenchmark={performance ? loadBenchmark : undefined} governmentOnly={governmentOnly} key={form + (selected?.id ?? '')} module={module} existing={form === 'edit' ? selected ?? undefined : undefined}
       createDesignation={module === 'agreements' ? input => api<DesignationTemplate>(user, path + '/designation-templates', input) : undefined}
-      loadEmployee={module === 'agreements' ? id => api<AgreementEmployee>(user, path + '/options/' + encodeURIComponent(id)) : undefined}
+      loadEmployee={module === 'agreements' || fieldSurvey ? id => api<AgreementEmployee>(user, path + '/options/' + encodeURIComponent(id)) : undefined}
       options={options} busy={busy} onSave={save} onCancel={() => setForm(null)}/>)}
 
     {selected && !form && (isDocumentModule(module)
-      ? <ModuleDocument key={selected.id + (selected.voidedAt ?? '')} user={user} staff={staff} record={selected} demo={viewingSample} busy={busy} error={error}
+      ? <ModuleDocument key={selected.id + (selected.voidedAt ?? '')} user={user} staff={staff} record={selected} demo={viewingSample} previewOnly={previewOnly} busy={busy} error={error}
           onUpdate={viewingSample ? undefined : update} onRevision={viewingSample ? undefined : revise}
           onEdit={(!viewingSample && (agreementRegistry ? canEditAgreement(selected) : canCreateModule(module, staff.role))) ? () => startForm('edit', selected) : undefined} onClose={closeDocument}/>
       : <section className={credentials ? 'panel credentials-detail' : 'panel'}>
@@ -429,14 +444,14 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
         ? <Empty icon={Archive} title="No archived projects" hint="Use the archive icon on a project card to move it here. You can restore it or delete it permanently from this page."/>
         : <Empty icon={FileText} title="No projects yet" hint="Projects appear here once they are added."/>)}
       {data.next && <button className="button more" disabled={busy} onClick={() => void loadMore()}>Load more</button>}
-    </section>) : <section className={agreementRegistry ? 'panel agreement-registry' : attendance ? 'panel experience-registry attendance-log' : credentials ? 'panel experience-registry credentials-log' : certificateRegister || performance || credentials ? 'panel experience-registry' : 'panel'} ref={registry} tabIndex={agreementRegistry ? -1 : undefined}
+    </section>) : <section className={fieldSurvey ? 'panel agreement-registry field-survey-registry' : agreementRegistry ? 'panel agreement-registry' : attendance ? 'panel experience-registry attendance-log' : credentials ? 'panel experience-registry credentials-log' : certificateRegister || performance || credentials ? 'panel experience-registry' : 'panel'} ref={registry} tabIndex={agreementRegistry ? -1 : undefined}
       aria-labelledby="module-register-heading">
       <header className="panel-title"><div>
         <h2 id="module-register-heading">{agreementRegistry ? (governmentOnly ? 'Government Projects Agreements Registry' : 'Saved Agreements Registry') : experience ? 'Issued Experience Certificates' : payslips ? 'Issued Payslips Ledger' : credentials ? 'Provisioned TL & ASM Accounts' : performance ? 'Performance Benchmarks' : attendance ? 'Attendance Log (' + filtered.length + (data.next ? '+' : '') + ')' : config.title + ' register'}</h2>
         {agreementRegistry && <p>{agreementHistory ? 'Cancelled agreements kept for reference' : governmentOnly ? 'Drafts and issued government agreements' : 'Drafts and issued agreements'}</p>}
-      </div><div className={agreementRegistry ? "agreement-filters" : credentials ? "credentials-filters" : "actions"}>
+      </div><div className={compactDocumentRegistry ? "agreement-filters" : credentials ? "credentials-filters" : "actions"}>
         <label className="search"><Search size={17}/><input value={search} onChange={event => setSearch(event.target.value)}
-          aria-label={'Search ' + config.title.toLowerCase()} placeholder={attendance ? 'Search employee name or ID' : agreementRegistry ? 'Search name, ID or address' : credentials ? 'Search name or email' : 'Search name, code or title'}/></label>
+          aria-label={'Search ' + config.title.toLowerCase()} placeholder={fieldSurvey ? (telecaller ? 'Name, reference or role' : 'Name, reference or area') : attendance ? 'Search employee name or ID' : agreementRegistry ? 'Search name, ID or address' : credentials ? 'Search name or email' : 'Search name, code or title'}/></label>
         {credentials && <PortalSelect label="Filter accounts by status" value={accountStatus}
           onChange={value => setAccountStatus(value)}>
           <option value="active">Active</option><option value="inactive">Inactive</option><option value="">All statuses</option>
@@ -488,14 +503,21 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
         <button className="button" disabled={loading}>Apply filters</button>
         {filters && <button type="button" className="button" onClick={() => setFilters('')}>Clear filters</button>}
       </form>}
-      {loading ? <SkeletonTable columns={agreementRegistry ? 6 : certificateRegister ? (payslips ? 6 : 5) : config.columns.length + 3}/> : <>
-        {agreementRegistry && filtered.length > 0 && <div className="table-wrap stack"><table>
-          <thead><tr>{['Employee & address', 'Project & role', 'Salary & share', 'Dates', 'Status', 'Actions'].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
+      {loading ? <SkeletonTable columns={compactDocumentRegistry ? 6 : certificateRegister ? (payslips ? 6 : 5) : config.columns.length + 3}/> : <>
+        {compactDocumentRegistry && filtered.length > 0 && <div className="table-wrap stack"><table>
+          <thead><tr>{(fieldSurvey
+            ? ['Employee & reference', telecaller ? 'Role & start date' : 'Role & area', telecaller ? 'Fixed monthly salary' : 'Salary / Stipend', 'Dates', 'Status', 'Actions']
+            : ['Employee & address', 'Project & role', 'Salary & share', 'Dates', 'Status', 'Actions'])
+            .map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
           <tbody>{filtered.map(item => {
+            if (fieldSurvey) return <FieldSurveyRegistryRow key={item.id} record={item as ModuleRecord<'field-survey' | 'political-survey-telecaller'>} telecaller={telecaller} busy={busy}
+              onView={() => openRecord(item)} onPreview={() => openRecord(item, true)}
+              onDownload={item.state === 'issued' ? () => downloadDocument(item) : undefined}
+              onDelete={staff.role === 'admin' ? () => askDelete(item) : undefined}/>;
             const record = item as ModuleRecord<'agreements'>;
             const demo = Boolean(record.localReference);
             return <AgreementRegistryRow key={record.id} record={record} demo={demo} busy={busy}
-              onView={() => openRecord(record)} onDownload={() => downloadDocument(record, demo)}
+              onView={() => openRecord(record)} onPreview={() => openRecord(record, true)} onDownload={() => downloadDocument(record, demo)}
               onDiscard={!demo && staff.role === 'admin' && !agreementHistory && record.state === 'draft'
                 ? () => del.ask({ type: 'agreements', id: record.id, name: record.title, discardDraft: true }) : undefined}
               onDelete={!demo && staff.role === 'admin' && agreementHistory && record.voidedAt ? () => askDelete(record) : undefined}
@@ -520,6 +542,7 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
               <td data-label="Status" className={experience ? "experience-desktop-status" : undefined}><span className={`status ${record.state}`}>{record.localReference ? 'Sample' : record.state === 'issued' ? documentStatus(record) : moduleStateLabels[record.state]}</span></td>
               <td data-label="Actions"><div className="experience-row-actions">
                 <button className="button" onClick={() => openRecord(record)}>View</button>
+                <PdfPreviewButton documentName={record.title} onClick={() => openRecord(record, true)} disabled={busy}/>
                 {staff.role === 'admin' && <button type="button" className="icon-button delete-action" title="Delete" aria-label={'Delete ' + (experience ? 'experience letter' : 'payslip') + ' for ' + record.title} disabled={busy} onClick={() => askDelete(record)}><Trash2 size={16}/></button>}
                 <button className="button experience-download" aria-label={'Download letter for ' + record.title} disabled={busy} onClick={() => downloadDocument(record, record.localReference)}><Download size={16}/></button>
               </div></td>
@@ -591,7 +614,7 @@ export function ModuleRegister({ module, user, staff, queue, openNewProject = fa
             </tr>;
           })}</tbody>
         </table></div>}
-        {!agreementRegistry && !certificateRegister && !performance && !attendance && !credentials && filtered.length > 0 && <div className="table-wrap stack"><table>
+        {!compactDocumentRegistry && !certificateRegister && !performance && !attendance && !credentials && filtered.length > 0 && <div className="table-wrap stack"><table>
           <thead><tr><th scope="col">Record</th>{config.columns.map(column => <th scope="col" key={column.key}>{column.label}</th>)}<th scope="col">Status</th><th scope="col">Action</th></tr></thead>
           <tbody>{filtered.map(record => <tr key={record.id} data-record-id={record.id}>
             <td data-label="Record"><strong>{record.title}</strong></td>

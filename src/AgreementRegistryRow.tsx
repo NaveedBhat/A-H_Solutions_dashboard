@@ -1,14 +1,19 @@
 import { Download, Pencil, Trash2 } from 'lucide-react';
 import { formatMoney, documentStatus } from '../shared/domain';
-import { agreementParticulars, type ModuleRecord } from '../shared/modules';
+import { agreementParticulars, jioFiberRetainerRole, jioFiberRetainerDesignation, type ModuleRecord } from '../shared/modules';
 import { resolveAgreementMultiplierMetrics, resolveFixedSalaryBreakdown, resolveHRPayoutBreakdown } from '../documents/agreementTerms';
 import { moduleStateLabels } from './moduleCatalog';
+import { PdfPreviewButton } from './PdfPreviewButton';
 
 const dateFormat = new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' });
 const dateLabel = (date: string) => date ? dateFormat.format(new Date(date + 'T00:00:00Z')) : '—';
 const money = (paise: number) => '₹' + formatMoney(paise);
 
 function AgreementCompensation({ input }: { input: ModuleRecord<'agreements'>['input'] }) {
+  if (input.position === jioFiberRetainerRole) {
+    return <><strong>{money(input.monthlyBase)}/mo at target</strong>
+      <small>{input.monthlyActivationTarget?.toLocaleString('en-IN')} verified activations · WFH</small></>;
+  }
   if (input.position === 'Full Stack Web Developer') {
     const fixed = resolveFixedSalaryBreakdown({
       salaryAmount: input.monthlyBase / 100, basicSalary: input.basicSalary === undefined ? undefined : input.basicSalary / 100,
@@ -44,14 +49,14 @@ function AgreementCompensation({ input }: { input: ModuleRecord<'agreements'>['i
     <small>Fallback {money(input.fallback)}{input.profitShare > 0 ? ' · ' + input.profitShare + '% share' : ''}</small></>;
 }
 
-export function AgreementRegistryRow({ record, busy, demo = false, onView, onEdit, onDownload, onDelete, onDiscard }: {
+export function AgreementRegistryRow({ record, busy, demo = false, onView, onPreview, onEdit, onDownload, onDelete, onDiscard }: {
   record: ModuleRecord<'agreements'>; busy: boolean; demo?: boolean;
-  onView: () => void; onEdit?: () => void; onDownload: () => void; onDelete?: () => void; onDiscard?: () => void;
+  onView: () => void; onPreview: () => void; onEdit?: () => void; onDownload: () => void; onDelete?: () => void; onDiscard?: () => void;
 }) {
   const input = record.input;
   const employee = input.particulars ?? agreementParticulars(record.employee);
   const designation = input.customDesignation || (input.position === 'Full Stack Web Developer'
-    ? [employee.designation, employee.department].filter(Boolean).join(' · ') : '');
+    ? [employee.designation, employee.department].filter(Boolean).join(' · ') : input.position === jioFiberRetainerRole ? jioFiberRetainerDesignation : '');
   const contactDetails = [employee.code, employee.phone,
     employee.dateOfBirth && 'DOB ' + dateLabel(employee.dateOfBirth),
     employee.bloodGroup && 'Blood group ' + employee.bloodGroup].filter(Boolean).join(' · ');
@@ -60,6 +65,7 @@ export function AgreementRegistryRow({ record, busy, demo = false, onView, onEdi
     <td data-label="Employee & address"><div>
       <strong>{record.title}</strong>
       {contactDetails && <small>{contactDetails}</small>}
+      {input.agreementReference && <small>{input.agreementReference}</small>}
       {employee.address && <small className="agreement-registry-address" title={employee.address}>{employee.address}</small>}
     </div></td>
     <td data-label="Project & role"><div><strong>{input.position}</strong>
@@ -75,6 +81,7 @@ export function AgreementRegistryRow({ record, busy, demo = false, onView, onEdi
     <td data-label="Actions"><div className="agreement-registry-action">
       <div className="actions">
         <button type="button" className="button" onClick={onView} disabled={busy}>View</button>
+        <PdfPreviewButton documentName={record.title} onClick={onPreview} disabled={busy}/>
         {onEdit && <button type="button" className="icon-button" title="Edit agreement" aria-label={'Edit agreement for ' + record.title} onClick={onEdit} disabled={busy}><Pencil size={15} aria-hidden="true"/></button>}
         {onDiscard && <button type="button" className="button" aria-label={'Discard draft agreement for ' + record.title} onClick={onDiscard} disabled={busy}><Trash2 size={16} aria-hidden="true"/> Discard</button>}
         {onDelete && <button type="button" className="icon-button delete-action" title="Delete agreement" aria-label={'Delete agreement for ' + record.title} onClick={onDelete} disabled={busy}><Trash2 size={17} aria-hidden="true"/></button>}

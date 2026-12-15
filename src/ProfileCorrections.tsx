@@ -3,6 +3,7 @@ import type { User } from 'firebase/auth';
 import { ClipboardCheck, Copy, FilePenLine, Mail } from 'lucide-react';
 import type { ProfileCorrection } from '../shared/employeePortal';
 import { api } from './client';
+import { ReportButton } from './ReportButton';
 import { shortDate } from './ui';
 
 export function WorkEmail({ email }: { email?: string }) {
@@ -100,6 +101,7 @@ export function AdminProfileCorrections({ user }: { user: User }) {
     <header className="admin-review-title">
       <span className="admin-review-icon" aria-hidden="true"><FilePenLine size={21}/></span>
       <h1>Profile corrections</h1>
+      <div className="admin-review-export"><ReportButton user={user} report="profile-corrections"/></div>
     </header>
     {error && <p className="error" role="alert">{error} {!page && <button className="button" onClick={() => { setError(''); setRevision(value => value + 1); }}>Retry</button>}</p>}
     <section className="panel admin-review-panel" aria-labelledby="correction-queue-title">

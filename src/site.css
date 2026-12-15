@@ -51,66 +51,41 @@ label { display: grid; align-content: start; gap: .4rem; font-size: .85rem; font
 @media (max-width: 700px) {
   .icon-button.pdf-preview-button { width: 44px; height: 44px; }
 }
-.sign-in-loading {
-  display: grid;
-  place-items: center;
-  min-height: 100vh;
-  min-height: 100dvh;
-  padding: clamp(1rem, 5vw, 2.5rem);
-  color: white;
-  background: radial-gradient(ellipse at 50% 0%, #22465b 0%, var(--navy) 65%);
+.portal-loading {
+  display: grid; place-items: center; min-height: 100vh; min-height: 100dvh; background: #fff;
 }
-.sign-in-loading-panel {
-  width: min(100%, 29rem);
-  padding: clamp(1.4rem, 5vw, 2.15rem);
-  border: 1px solid #ffffff24;
-  border-top: 2px solid var(--gold);
-  border-radius: 14px;
-  background: #132b3d;
-  box-shadow: 0 18px 48px #08162155;
+.portal-loading > * { grid-area: 1 / 1; }
+.portal-loading-logo { width: min(72vw, 18rem); height: auto; opacity: .07; }
+.portal-loading > .loading-indicator { background: transparent; }
+.portal-loading .loading-ring {
+  width: 3.5rem;
+  background: conic-gradient(from 15deg, #f4eee0 0% 34%, #f4d782 60%, var(--gold) 80%, #986a08 96%, #f4eee0 100%);
 }
-.sign-in-loading-panel .brand img {
-  padding: 0;
-  background: transparent;
-  border-radius: 0;
-  object-position: center 30%;
-  clip-path: inset(0 0 10% 0);
+.portal-loading .loading-ring::after { width: calc(100% - 8px); }
+.portal-loading .loading-label {
+  color: var(--ink); opacity: .82;
+  animation: loading-label-fade 2s ease-in-out infinite alternate;
 }
-.sign-in-loading-content {
-  margin-top: 1.4rem;
-  padding-top: 1.25rem;
-  border-top: 1px solid #ffffff24;
+@keyframes loading-label-fade {
+  from { opacity: .82; }
+  to { opacity: .68; }
 }
-.sign-in-loading-content h1 {
-  margin: 0;
-  font-size: clamp(1.3rem, 5vw, 1.65rem);
-  font-weight: 740;
-  letter-spacing: -.035em;
+.loading-indicator {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: .75rem; padding: 1rem; color: var(--secondary); background: #fff;
+  text-align: center; font-size: .85rem; font-weight: 600;
 }
-.sign-in-loading-content p {
-  margin: .45rem 0 1.35rem;
-  color: #d2dfeb;
-  font-size: .88rem;
+.loading-ring {
+  display: grid; place-items: center; width: 2.65rem; aspect-ratio: 1; border-radius: 50%;
+  background: conic-gradient(from 15deg, #f4eee0 0% 43%, #f4d782 69%, var(--gold) 88%, #986a08 97%, #f4eee0 100%);
+  animation: loading-spin .85s linear infinite;
 }
-.sign-in-loading-track {
-  overflow: hidden;
-  height: 3px;
-  border-radius: 999px;
-  background: #ffffff24;
+.loading-ring::after {
+  content: ''; width: calc(100% - 5px); aspect-ratio: 1; border-radius: 50%; background: #fff;
 }
-.sign-in-loading-track span {
-  display: block;
-  width: 32%;
-  height: 100%;
-  border-radius: inherit;
-  background: #f3c65b;
-  animation: sign-in-loading-progress 1.45s ease-in-out infinite alternate;
-}
-@keyframes sign-in-loading-progress {
-  to { transform: translateX(212%); }
-}
+@keyframes loading-spin { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) {
-  .sign-in-loading-track span { animation: none; }
+  .loading-ring, .portal-loading .loading-label { animation: none; }
 }
 .sign-in {
   --sign-in-surface: #f6f5f1;
@@ -345,7 +320,10 @@ td small { display: block; color: var(--secondary); margin-top: .18rem; }
 .error button { margin-left: .35rem; text-decoration: underline; }
 .viewer { width: min(880px,calc(100vw - 24px)); max-height: calc(100dvh - 24px); margin: auto; background: white; border: 1px solid var(--line); border-radius: 10px; color: var(--ink); }
 .viewer::backdrop { background: #0d2134ab; }
-.viewer iframe { height: min(64vh, 680px); width: 100%; background: #e5e9ed; border: 0; display: block; }
+.viewer iframe { width: 100%; height: min(64vh, 680px); background: #e5e9ed; border: 0; display: block; }
+.embedded-pdf-preview { position: relative; height: min(64dvh, 680px); }
+.embedded-pdf-preview iframe { height: 100%; }
+.embedded-pdf-preview iframe[hidden] { display: block; visibility: hidden; }
 .viewer-footer { padding: .8rem 1rem; border-top: 1px solid var(--line); justify-content: flex-end; }
 .skip-link { position: fixed; z-index: 10; top: .5rem; left: .5rem; transform: translateY(-150%); background: white; padding: .5rem; }
 .skip-link:focus { transform: none; }
@@ -940,14 +918,10 @@ input::placeholder, textarea::placeholder { color: #8795a3; font-weight: 400; }
 }
 
 .offer-viewer { box-shadow: 0 16px 50px #10243730; }
-.offer-viewer-loading { width: min(25rem, calc(100vw - 24px)); }
 .offer-viewer > .panel-title { padding: .65rem .85rem; gap: .5rem; }
 .offer-viewer > .panel-title h2 { font-size: .9rem; }
 .offer-viewer > .panel-title p { font-size: .73rem; }
-.offer-preview-progress { display: flex; align-items: center; gap: .55rem; padding: .85rem; color: var(--secondary); font-size: .78rem; }
-.offer-preview-spinner { width: 1rem; height: 1rem; border: 2px solid var(--line); border-top-color: #986a08; border-radius: 50%; animation: offer-preview-spin .7s linear infinite; }
-@keyframes offer-preview-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .offer-preview-spinner { animation: none; } }
+
 
 .experience-form { padding: clamp(.85rem, 2vw, 1.35rem); }
 .experience-form h2 { padding-bottom: .7rem; border-bottom: 1px solid var(--line); }
@@ -1861,7 +1835,7 @@ a.ov-kpi:focus-visible { outline-color: #f2c94f; outline-offset: -3px; }
   .viewer-bar > .record-actions { display: flex; flex-wrap: wrap; }
   .viewer-bar > .record-actions .button { flex: 1 1 100%; }
 }
-.offer-viewer iframe { height: clamp(320px, calc(100dvh - 250px), 820px); }
+.offer-viewer .embedded-pdf-preview { height: clamp(320px, calc(100dvh - 250px), 820px); }
 .viewer.full-pdf-viewer[open] {
   display: flex; flex-direction: column; overflow: hidden;
   width: min(1040px, calc(100vw - 24px)); height: calc(100dvh - 24px);
@@ -1869,6 +1843,8 @@ a.ov-kpi:focus-visible { outline-color: #f2c94f; outline-offset: -3px; }
 .full-pdf-viewer > :is(.panel-title, .viewer-footer, .viewer-bar) { flex: none; }
 .full-pdf-viewer > .panel-title .icon-button { flex: none; }
 .full-pdf-viewer > .viewer-bar { padding: .65rem 1rem; }
+.pdf-loading { position: absolute; inset: 0; }
+.pdf-preview { position: relative; display: flex; flex: 1 1 auto; min-height: 0; }
 .pdf-preview-scroll {
   flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain;
   background: #e9eef2; border-top: 1px solid var(--line); padding: 1.25rem;

@@ -1,7 +1,7 @@
 import { documentFont } from './typefaces';
 import type { jsPDF } from 'jspdf';
 
-export const documentLogoPath = '/brand/document-logo.png';
+export { documentLogoPath } from './assetPaths';
 
 export function drawLetterhead(pdf: jsPDF, logo: Uint8Array, details: {
   department: string;
@@ -13,8 +13,7 @@ export function drawLetterhead(pdf: jsPDF, logo: Uint8Array, details: {
   const pageHeight = pdf.internal.pageSize.getHeight();
   const margin = 19;
   const right = pageWidth - margin;
-  const { width, height } = pdf.getImageProperties(logo);
-  const logoRatio = height / width;
+  const logoRatio = imageRatio(pdf, logo);
   const alias = 'ah-document-logo';
 
   // Draw first so text and table fills remain above the watermark.
@@ -42,4 +41,19 @@ export function drawLetterhead(pdf: jsPDF, logo: Uint8Array, details: {
   }
 
   pdf.setDrawColor('#b18423').setLineWidth(0.55).line(margin, 32.5, right, 32.5);
+}
+
+function imageRatio(pdf: jsPDF, image: Uint8Array) {
+  // The PNG IHDR contains dimensions. Let addImage decode and validate the pixels once.
+  if (image.byteLength >= 33) {
+    const header = new DataView(image.buffer, image.byteOffset, image.byteLength);
+    if (header.getUint32(0) === 0x89504e47 && header.getUint32(4) === 0x0d0a1a0a &&
+      header.getUint32(8) === 13 && header.getUint32(12) === 0x49484452) {
+      const width = header.getUint32(16);
+      const height = header.getUint32(20);
+      if (width && height) return height / width;
+    }
+  }
+  const { width, height } = pdf.getImageProperties(image);
+  return height / width;
 }

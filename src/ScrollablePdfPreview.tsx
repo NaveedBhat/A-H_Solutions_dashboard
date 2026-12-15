@@ -1,29 +1,45 @@
 import { useEffect, useRef, useState } from 'react';
 import type { PDFDocumentLoadingTask, RenderTask } from 'pdfjs-dist';
+import { LoadingIndicator } from './LoadingIndicator';
 
 export type PdfPreviewSource = { url: string; blob: Blob };
 
-export function ScrollablePdfPreview({ blob }: { blob: Blob }) {
+function loadRenderer() {
+  return Promise.all([
+    import('pdfjs-dist/legacy/build/pdf.mjs'),
+    import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'),
+  ]);
+}
+
+export function EmbeddedPdfPreview({ src, title }: { src?: string; title: string }) {
+  const [loadedSrc, setLoadedSrc] = useState<string>();
+  const loading = !src || loadedSrc !== src;
+  return <div className="embedded-pdf-preview">
+    {src && <iframe key={src} src={src} title={title} hidden={loading} onLoad={() => setLoadedSrc(src)}/>}
+    {loading && <LoadingIndicator className="pdf-loading" label="Loading PDF preview"/>}
+  </div>;
+}
+
+export function ScrollablePdfPreview({ blob }: { blob?: Blob }) {
   const pages = useRef<HTMLDivElement>(null);
-  const [loading, setLoading] = useState(true);
-  const [failed, setFailed] = useState(false);
+  const [result, setResult] = useState<{ blob: Blob; failed: boolean }>();
+  const loading = !blob || result?.blob !== blob;
+  const failed = !loading && result.failed;
 
   useEffect(() => {
     const container = pages.current;
-    if (!container) return;
+    const renderer = loadRenderer();
+    if (!container || !blob) {
+      // Warm the PDF renderer while the viewer is still fetching or building the file.
+      void renderer.catch(() => {});
+      return;
+    }
 
     let active = true;
     let documentTask: PDFDocumentLoadingTask | undefined;
     let pageTask: RenderTask | undefined;
-    setLoading(true);
-    setFailed(false);
-
-    async function renderPages(container: HTMLDivElement) {
-      const [pdfjs, worker, data] = await Promise.all([
-        import('pdfjs-dist/legacy/build/pdf.mjs'),
-        import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'),
-        blob.arrayBuffer(),
-      ]);
+    async function renderPages(container: HTMLDivElement, blob: Blob) {
+      const [[pdfjs, worker], data] = await Promise.all([renderer, blob.arrayBuffer()]);
       if (!active) return;
       pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
       documentTask = pdfjs.getDocument({ data, useWasm: false });
@@ -49,15 +65,12 @@ export function ScrollablePdfPreview({ blob }: { blob: Blob }) {
         figure.appendChild(canvas);
         figure.appendChild(caption);
         container.appendChild(figure);
-        if (number === 1) setLoading(false);
+        if (number === 1) setResult({ blob, failed: false });
       }
     }
 
-    void renderPages(container).catch(() => {
-      if (active) {
-        setLoading(false);
-        setFailed(true);
-      }
+    void renderPages(container, blob).catch(() => {
+      if (active) setResult({ blob, failed: true });
     });
 
     return () => {
@@ -68,9 +81,11 @@ export function ScrollablePdfPreview({ blob }: { blob: Blob }) {
     };
   }, [blob]);
 
-  return <div className="pdf-preview-scroll" role="region" aria-label="PDF pages" tabIndex={0}>
-    {loading && <p className="offer-preview-progress" role="status"><span className="offer-preview-spinner" aria-hidden="true"/>Loading PDF preview</p>}
-    <div className="pdf-preview-pages" ref={pages}/>
-    {failed && <p className="error" role="alert">Some pages could not be displayed. Open the PDF in a new tab to view the full document.</p>}
+  return <div className="pdf-preview">
+    <div className="pdf-preview-scroll" role="region" aria-label="PDF pages" aria-busy={loading} tabIndex={0}>
+      <div className="pdf-preview-pages" ref={pages}/>
+      {failed && <p className="error" role="alert">Some pages could not be displayed. Open the PDF in a new tab to view the full document.</p>}
+    </div>
+    {loading && <LoadingIndicator className="pdf-loading" label="Loading PDF preview"/>}
   </div>;
 }

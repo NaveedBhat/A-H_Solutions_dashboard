@@ -133,7 +133,9 @@ export function renderOffer(offer: Offer, logo: Uint8Array, draft: boolean, sign
   if (y + signatureSpacing + signatureBlockHeight(pdf, employee.name) > page.bottom) {
     frame('Acceptance & Acknowledgement (continued)');
   }
-  signatures(pdf, y + signatureSpacing, { employee: employee.name, image: draft ? undefined : signature, stamp: draft ? undefined : stamp });
+  signatures(pdf, y + signatureSpacing, {
+    employee: employee.name, image: draft ? undefined : signature, stamp: draft ? undefined : stamp, overlapStamp: true,
+  });
   footer(pdf);
   return pdf.output('arraybuffer');
 }

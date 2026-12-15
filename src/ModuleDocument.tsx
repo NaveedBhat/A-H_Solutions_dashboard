@@ -5,7 +5,7 @@ import { documentPrimaryAction, documentStatus, type OfferAction, type OfferStat
 import type { ModuleRecord } from '../shared/modules';
 import { pdfBlob } from './pdfClient';
 import { DocumentRevision, type RevisionAction } from './DocumentRevision';
-import { ScrollablePdfPreview, type PdfPreviewSource } from './ScrollablePdfPreview';
+import { EmbeddedPdfPreview, ScrollablePdfPreview, type PdfPreviewSource } from './ScrollablePdfPreview';
 import { moduleCatalog, moduleStateLabels } from './moduleCatalog';
 
 export function ModuleDocument({ user, staff, record, demo = false, previewOnly = false, error = '', busy = false, onUpdate, onRevision, onEdit, onClose }: {
@@ -40,10 +40,11 @@ export function ModuleDocument({ user, staff, record, demo = false, previewOnly 
       <button className="icon-button" aria-label="Close document" onClick={onClose}><X size={19}/></button>
     </header>
     {(error || pdfError) && <p className="error" role="alert">{error || pdfError}</p>}
-    {pdf ? (previewOnly ? <ScrollablePdfPreview blob={pdf.blob}/> : <iframe title={record.state === 'issued' ? 'Issued PDF' : 'Draft PDF preview'} src={pdf.url}/>) : !pdfError && <p className="empty" role="status">Preparing PDF preview…</p>}
+    {(pdf || !pdfError) && (previewOnly ? <ScrollablePdfPreview blob={pdf?.blob}/> : <EmbeddedPdfPreview
+      src={pdf?.url} title={record.state === 'issued' ? 'Issued PDF' : 'Draft PDF preview'}/>)}
     {(record.voidReason || record.revisionReason) && <p className="detail-alert">{record.voidReason ? 'Void reason' : 'Revision reason'} · {record.voidReason ?? record.revisionReason}</p>}
     {!previewOnly && ['issued', 'draft', 'review'].includes(record.state) && staff.role === 'admin' && onRevision && <DocumentRevision record={record} busy={busy} onSubmit={onRevision}/>}
-    <footer className="viewer-footer">
+    {(!previewOnly || pdf) && <footer className="viewer-footer">
       {!previewOnly && (record.state === 'draft' || (record.module === 'agreements' && record.state === 'issued')) && onEdit && <button type="button" className="button" disabled={busy} onClick={onEdit}>{record.state === 'issued' ? 'Edit agreement' : 'Edit draft'}</button>}
       {pdf && !previewOnly && (record.module === 'field-survey' || record.module === 'political-survey-telecaller') && <a className="button" href={pdf.url} target="_blank" rel="noopener">Open to print</a>}
       {pdf && previewOnly && <a className="button" href={pdf.url} target="_blank" rel="noopener">Open PDF in new tab</a>}
@@ -51,6 +52,6 @@ export function ModuleDocument({ user, staff, record, demo = false, previewOnly 
       {!previewOnly && action && onUpdate && <button className="button primary" disabled={busy || !pdf} onClick={() => onUpdate(action)}>
         {busy && (action === 'issue' || action === 'approve-and-issue') ? 'Issuing…' : labels[action]}
       </button>}
-    </footer>
+    </footer>}
   </dialog>;
 }

@@ -2,6 +2,7 @@ import type { User } from 'firebase/auth';
 import type { Offer, Staff } from '../shared/domain';
 import type { ModuleRecord } from '../shared/modules';
 import type { TemplateSet } from '../documents/templates';
+import { documentFontPaths, documentLogoPath } from '../documents/assetPaths';
 import { request } from './client';
 
 /**
@@ -41,13 +42,11 @@ export async function publishedWording(user: User): Promise<TemplateSet> {
 }
 
 export async function buildPdf(doc: PdfDocument, draft: boolean, signature?: Uint8Array, templates?: TemplateSet | Promise<TemplateSet>, stamp?: Uint8Array): Promise<ArrayBuffer> {
-  const [{ documentLogoPath }, { documentFontPaths }, wording, renderer] = await Promise.all([
-    import('../documents/letterhead'), import('../documents/typefaces'), templates,
-    doc.kind === 'offers' ? import('../documents/offerPdf') : import('../documents/operationsPdf'),
-  ]);
-  const [logo, fonts] = await Promise.all([
+  const [logo, fonts, wording, renderer] = await Promise.all([
     asset(documentLogoPath),
     doc.record.template?.endsWith('-v2') ? Promise.all(documentFontPaths.map(asset)) as Promise<[Uint8Array, Uint8Array]> : undefined,
+    templates,
+    doc.kind === 'offers' ? import('../documents/offerPdf') : import('../documents/operationsPdf'),
   ]);
   if (doc.kind === 'offers' && 'renderOffer' in renderer) return renderer.renderOffer(doc.record, logo, draft, signature, fonts, wording, stamp);
   if (doc.kind === 'module' && 'renderOperationsPdf' in renderer) return renderer.renderOperationsPdf(doc.record, logo, draft, signature, fonts, wording, stamp);

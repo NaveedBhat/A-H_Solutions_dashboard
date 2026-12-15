@@ -16,7 +16,8 @@ import { EmployeeForm } from './EmployeeForm';
 import { PdfPreviewButton } from './PdfPreviewButton';
 import { EmployeeHistory } from './EmployeeHistory';
 import { DocumentRevision, type RevisionAction } from './DocumentRevision';
-import { ScrollablePdfPreview, type PdfPreviewSource } from './ScrollablePdfPreview';
+import { EmbeddedPdfPreview, ScrollablePdfPreview, type PdfPreviewSource } from './ScrollablePdfPreview';
+import { PortalLoading } from './LoadingIndicator';
 import { OfficialLetterhead } from './OfficialLetterhead';
 import { FieldReports } from './FieldReports';
 import { ModuleDocument, ModuleRegister } from './ModuleRegister';
@@ -190,21 +191,12 @@ export function App() {
           } catch {
             if (version === subscription) setError('Your local session expired. Sign out and sign in again.');
           }
-        } else setError(failure.message);
+        } else setError(failure instanceof Error ? failure.message : 'Could not verify staff access.');
       });
     });
     return () => { subscription++; unsubscribe(); };
   }, []);
-  if (initializing) return <main className="sign-in-loading">
-    <section className="sign-in-loading-panel" aria-labelledby="sign-in-loading-title">
-      <Brand onSignIn/>
-      <div className="sign-in-loading-content" role="status">
-        <h1 id="sign-in-loading-title">Checking your session</h1>
-        <p>Getting the staff portal ready.</p>
-        <div className="sign-in-loading-track" aria-hidden="true"><span/></div>
-      </div>
-    </section>
-  </main>;
+  if (initializing || (user && !staff && !error)) return <PortalLoading label="Checking your session"/>;
   return <>
     {user && staff ? <Workspace key={user.uid} user={user} staff={staff} onSignOut={signOutConfirmation.open}/>
       : <Login user={user} message={user ? error : sessionNotice?.text ?? ''} messageIsError={Boolean(sessionNotice?.isError)}
@@ -741,10 +733,11 @@ function DocumentViewer({ offer, staff, pdf, busy, error, previewOnly, onClose, 
     'approve-and-issue': 'Approve & issue',
     approve: 'Approve offer',
   };
-  return <dialog ref={setDialog} className={`viewer offer-viewer${previewOnly ? " full-pdf-viewer" : !pdf && !error ? " offer-viewer-loading" : ""}`} aria-labelledby="offer-preview-title" onClose={onClose} onCancel={event => { event.preventDefault(); onClose(); }}>
+  return <dialog ref={setDialog} className={previewOnly ? 'viewer offer-viewer full-pdf-viewer' : 'viewer offer-viewer'} aria-labelledby="offer-preview-title" onClose={onClose} onCancel={event => { event.preventDefault(); onClose(); }}>
     <header className="panel-title"><div><h2 id="offer-preview-title">Offer letter · {offer.employee.name}</h2><p>{offer.localReference ? 'Sample' : offer.state === 'issued' ? documentStatus(offer) : offerStatus[offer.state]} · Version {offer.version ?? 1} · {displayDate(offer.letterDate)}</p></div><button className="icon-button" aria-label="Close document" onClick={onClose}><X size={20}/></button></header>
     {error && <p className="error" role="alert">{error}</p>}
-    {pdf ? (previewOnly ? <ScrollablePdfPreview blob={pdf.blob}/> : <iframe src={pdf.url + '#view=FitH'} title={offer.state === 'issued' ? 'Issued PDF' : 'Draft PDF preview'}/>) : !error && <div className="offer-preview-progress" role="status"><span className="offer-preview-spinner" aria-hidden="true"/><span>Loading PDF preview</span></div>}
+    {(pdf || !error) && (previewOnly ? <ScrollablePdfPreview blob={pdf?.blob}/> : <EmbeddedPdfPreview
+      src={pdf ? pdf.url + '#view=FitH' : undefined} title={offer.state === 'issued' ? 'Issued PDF' : 'Draft PDF preview'}/>)}
     {(offer.voidReason || offer.revisionReason) && <p className="detail-alert">{offer.voidReason ? 'Void reason' : 'Revision reason'} · {offer.voidReason ?? offer.revisionReason}</p>}
     {pdf && <div className="viewer-bar">
       {!previewOnly && !offer.localReference && staff.role === 'admin' && offer.state === 'draft' && <div className="record-actions">

@@ -1,5 +1,8 @@
 import { jsPDF } from 'jspdf';
 import { formatMoney } from '../shared/domain';
+import { documentFontPaths } from './assetPaths';
+
+export { documentFontPaths } from './assetPaths';
 
 /** Base64 that works in the browser, in Workers and in Node alike (no Node-only Buffer). */
 function toBase64(bytes: Uint8Array) {
@@ -7,7 +10,6 @@ function toBase64(bytes: Uint8Array) {
   for (let offset = 0; offset < bytes.length; offset += 0x8000) text += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
   return btoa(text);
 }
-export const documentFontPaths = ['/fonts/AH-Document-Regular.ttf', '/fonts/AH-Document-Bold.ttf'] as const;
 export type DocumentFonts = readonly [Uint8Array, Uint8Array];
 const fontName = 'A&H Document Sans';
 const styles = ['normal', 'bold'] as const;

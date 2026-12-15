@@ -85,7 +85,7 @@ export function drawCompanyStamp(pdf: jsPDF, stamp: Uint8Array, x: number, y: nu
   pdf.addImage(stamp, 'PNG', x, y, width * scale, height * scale, 'company-stamp');
 }
 
-export function signatures(pdf: jsPDF, y: number, options: { employee?: string; image?: Uint8Array; stamp?: Uint8Array; retainer?: { issueDate: string; reference: string } }) {
+export function signatures(pdf: jsPDF, y: number, options: { employee?: string; image?: Uint8Array; stamp?: Uint8Array; overlapStamp?: boolean; retainer?: { issueDate: string; reference: string } }) {
   const x = page.left;
   const lineY = y + 17;
   const signatureX = x + 17;
@@ -112,7 +112,10 @@ export function signatures(pdf: jsPDF, y: number, options: { employee?: string; 
     pdf.addImage(options.image, 'PNG', signatureX + 1, lineY + 1 - drawnHeight, width * scale, drawnHeight);
   }
 
-  if (options.stamp) drawCompanyStamp(pdf, options.stamp, x + 63, y + 2, 20);
+  if (options.stamp) {
+    if (options.overlapStamp && options.image) drawCompanyStamp(pdf, options.stamp, x + 44, y - 5, 23);
+    else drawCompanyStamp(pdf, options.stamp, x + 63, y + 2, 20);
+  }
 
   if (!names.length) return;
   const employeeX = 113;

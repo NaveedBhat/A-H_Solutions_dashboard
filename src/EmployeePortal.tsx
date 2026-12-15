@@ -1,4 +1,5 @@
 import { EmployeeWorkspace } from './EmployeeWorkspace';
+import { PortalLoading } from './LoadingIndicator';
 import { useEffect, useState, type FormEvent } from 'react';
 import { confirmPasswordReset, onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, verifyPasswordResetCode, type User } from 'firebase/auth';
 import { ArrowLeft, ArrowRight, ArrowUpRight, Eye, EyeOff, KeyRound, LogIn } from 'lucide-react';
@@ -107,6 +108,7 @@ export default function EmployeePortal() {
   }
 
   if (profile && user) return <EmployeeWorkspace user={user} profile={profile} onSignOut={() => signOut(employeeAuth!)}/>;
+  if (checking) return <PortalLoading label="Checking your session"/>;
   const title = mode === 'setup' ? 'Set your password' : mode === 'recovery' ? 'Reset your password' : 'Employee sign-in';
   return <div className="employee-portal">
     <header className="employee-portal-header">
@@ -130,8 +132,7 @@ export default function EmployeePortal() {
         <p className="employee-auth-intro">{mode === 'login' ? 'Sign in with your work email.'
           : mode === 'recovery' ? 'Enter your work email to request a password reset link.'
           : 'Choose a new password with at least 12 characters.'}</p>
-        {!employeeAuth ? <p role="alert">Employee sign-in is unavailable.</p> : checking ? <p role="status">Checking employee access…</p>
-          : <form key={mode} onSubmit={submit}>
+        {!employeeAuth ? <p role="alert">Employee sign-in is unavailable.</p> : <form key={mode} onSubmit={submit}>
             {mode !== 'setup' && <label>Work email<input name="email" type="email" required autoComplete="username"
               value={workEmail} onChange={event => setWorkEmail(event.target.value)}/></label>}
             {mode !== 'recovery' && <>

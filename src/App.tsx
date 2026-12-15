@@ -25,6 +25,7 @@ import { canReadModule, isModule, type ModuleRecord } from '../shared/modules';
 import { moduleCatalog } from './moduleCatalog';
 import { ComingSoon } from './ComingSoon';
 import { UpdateNotice } from './UpdateNotice';
+import { isModuleLoadError, refreshPortal } from './bundle';
 import { comingSoon } from '../shared/release';
 import { EmployeeTools } from './EmployeeTools';
 import { EmployeePicker } from './EmployeePicker';
@@ -734,7 +735,10 @@ function DocumentViewer({ offer, staff, pdf, busy, error, previewOnly, onClose, 
   };
   return <dialog ref={setDialog} className={previewOnly ? 'viewer offer-viewer full-pdf-viewer' : 'viewer offer-viewer'} aria-labelledby="offer-preview-title" onClose={onClose} onCancel={event => { event.preventDefault(); onClose(); }}>
     <header className="panel-title"><div><h2 id="offer-preview-title">Offer letter · {offer.employee.name}</h2><p>{offer.localReference ? 'Sample' : offer.state === 'issued' ? documentStatus(offer) : offerStatus[offer.state]} · Version {offer.version ?? 1} · {displayDate(offer.letterDate)}</p></div><button className="icon-button" aria-label="Close document" onClick={onClose}><X size={20}/></button></header>
-    {error && <p className="error" role="alert">{error}</p>}
+    {error && <p className="error" role="alert">{isModuleLoadError(error) ? <>
+      The PDF viewer could not load. Refresh the dashboard, then open this offer again.{' '}
+      <button type="button" className="text-link" onClick={refreshPortal}>Refresh dashboard</button>
+    </> : error}</p>}
     {(pdf || !error) && (previewOnly ? <ScrollablePdfPreview blob={pdf?.blob}/> : <EmbeddedPdfPreview
       src={pdf ? pdf.url + '#view=FitH' : undefined} title={offer.state === 'issued' ? 'Issued PDF' : 'Draft PDF preview'}/>)}
     {(offer.voidReason || offer.revisionReason) && <p className="detail-alert">{offer.voidReason ? 'Void reason' : 'Revision reason'} · {offer.voidReason ?? offer.revisionReason}</p>}

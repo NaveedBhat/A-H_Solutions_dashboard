@@ -11,7 +11,7 @@
   },
   "observability": { "enabled": true },
   "triggers": { "crons": ["30 21 * * *", "* * * * *"] },
-  "assets": { "directory": "./dist", "binding": "ASSETS", "not_found_handling": "single-page-application", "run_worker_first": ["/api/*"] },
+  "assets": { "directory": "./dist", "binding": "ASSETS", "not_found_handling": "none", "run_worker_first": ["/api/*", "/", "/index.html", "/employee", "/employee/"] },
   "r2_buckets": [
     { "binding": "DOCUMENTS", "bucket_name": "ah-dashboard-documents" },
     { "binding": "BACKUPS", "bucket_name": "ah-dashboard-backups" }

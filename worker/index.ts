@@ -254,8 +254,18 @@ import { z, ZodError } from 'zod';
 
 export default {
   async fetch(request: Request, env: Env) {
-    if (!new URL(request.url).pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
-    if (new URL(request.url).pathname === '/api/health' && request.method === 'GET') return health(env);
+    const url = new URL(request.url);
+    if (!url.pathname.startsWith('/api/')) {
+      const shell = ['/', '/index.html', '/employee', '/employee/'].includes(url.pathname);
+      const assetUrl = shell ? new URL('/', url) : url;
+      const response = await env.ASSETS.fetch(new Request(assetUrl, request));
+      if (!shell && response.ok) return response;
+      const headers = new Headers(response.headers);
+      headers.set('Cache-Control', 'no-store');
+      headers.set('Cloudflare-CDN-Cache-Control', 'no-store');
+      return new Response(response.body, { status: response.status, headers });
+    }
+    if (url.pathname === '/api/health' && request.method === 'GET') return health(env);
     try {
       return await api(request, env);
     } catch (error) {

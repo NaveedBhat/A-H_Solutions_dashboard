@@ -6,3 +6,13 @@ export const bundleOf = (html: string) => {
   const files = [...new Set([...html.matchAll(/\/assets\/index-[\w-]+\.(?:js|css)/g)].map(match => match[0]))].sort();
   return files.length ? files.join(' ') : null;
 };
+
+export function isModuleLoadError(message: string) {
+  return /failed to fetch dynamically imported module|error loading dynamically imported module|importing a module script failed|unable to preload css/i.test(message);
+}
+
+export function refreshPortal() {
+  const url = new URL(window.location.href);
+  url.searchParams.set('_refresh', String(Date.now()));
+  window.location.replace(url);
+}

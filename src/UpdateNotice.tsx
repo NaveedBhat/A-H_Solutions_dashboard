@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
-import { bundleOf } from './bundle';
+import { bundleOf, refreshPortal } from './bundle';
 import { unsavedWording } from './TemplateEditor';
 
 /**
@@ -15,7 +15,7 @@ export function UpdateNotice() {
     if (!running) return; // local development has no release file name
     const check = async () => {
       try {
-        const latest = bundleOf(await (await fetch('/index.html?check=' + Date.now(), { cache: 'no-store' })).text());
+        const latest = bundleOf(await (await fetch('/?check=' + Date.now(), { cache: 'no-store' })).text());
         if (latest && latest !== running) setStale(true);
       } catch { /* offline or busy: try again later */ }
     };
@@ -27,13 +27,13 @@ export function UpdateNotice() {
   }, []);
   useEffect(() => {
     if (!stale) return;
-    const onMove = () => { if (!unsavedWording.current) window.location.reload(); };
+    const onMove = () => { if (!unsavedWording.current) refreshPortal(); };
     window.addEventListener('hashchange', onMove);
     return () => window.removeEventListener('hashchange', onMove);
   }, [stale]);
   if (!stale) return null;
   return <div className="update-notice" role="status">
     <span>A new version of the portal is ready.</span>
-    <button type="button" className="button small primary" onClick={() => window.location.reload()}><RefreshCw size={14}/> Refresh now</button>
+    <button type="button" className="button small primary" onClick={refreshPortal}><RefreshCw size={14}/> Refresh now</button>
   </div>;
 }

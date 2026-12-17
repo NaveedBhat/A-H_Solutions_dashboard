@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { PDFDocumentLoadingTask, RenderTask } from 'pdfjs-dist';
 import { LoadingIndicator } from './LoadingIndicator';
 
@@ -20,7 +20,28 @@ export function EmbeddedPdfPreview({ src, title }: { src?: string; title: string
   </div>;
 }
 
-export function ScrollablePdfPreview({ blob }: { blob?: Blob }) {
+const narrowViewerQuery = '(max-width: 700px)';
+
+function subscribeToNarrowViewer(change: () => void) {
+  const media = window.matchMedia(narrowViewerQuery);
+  media.addEventListener('change', change);
+  return () => media.removeEventListener('change', change);
+}
+
+export function useNarrowPdfLayout() {
+  return useSyncExternalStore(subscribeToNarrowViewer, () => window.matchMedia(narrowViewerQuery).matches);
+}
+
+export function DocumentPdfPreview({ pdf, title, previewOnly, fitWidth = false }: {
+  pdf: PdfPreviewSource | null; title: string; previewOnly: boolean; fitWidth?: boolean;
+}) {
+  const narrow = useNarrowPdfLayout();
+  return previewOnly || narrow
+    ? <ScrollablePdfPreview blob={pdf?.blob} title={title}/>
+    : <EmbeddedPdfPreview src={pdf ? pdf.url + (fitWidth ? '#view=FitH' : '') : undefined} title={title}/>;
+}
+
+export function ScrollablePdfPreview({ blob, title }: { blob?: Blob; title?: string }) {
   const pages = useRef<HTMLDivElement>(null);
   const [result, setResult] = useState<{ blob: Blob; failed: boolean }>();
   const loading = !blob || result?.blob !== blob;
@@ -81,7 +102,7 @@ export function ScrollablePdfPreview({ blob }: { blob?: Blob }) {
     };
   }, [blob]);
 
-  return <div className="pdf-preview">
+  return <div className="pdf-preview" title={title}>
     <div className="pdf-preview-scroll" role="region" aria-label="PDF pages" aria-busy={loading} tabIndex={0}>
       <div className="pdf-preview-pages" ref={pages}/>
       {failed && <p className="error" role="alert">Some pages could not be displayed. Open the PDF in a new tab to view the full document.</p>}

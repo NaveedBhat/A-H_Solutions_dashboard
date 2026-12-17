@@ -16,7 +16,7 @@ import { EmployeeForm } from './EmployeeForm';
 import { PdfPreviewButton } from './PdfPreviewButton';
 import { EmployeeHistory } from './EmployeeHistory';
 import { DocumentRevision, type RevisionAction } from './DocumentRevision';
-import { EmbeddedPdfPreview, ScrollablePdfPreview, type PdfPreviewSource } from './ScrollablePdfPreview';
+import { DocumentPdfPreview, type PdfPreviewSource } from './ScrollablePdfPreview';
 import { PortalLoading } from './LoadingIndicator';
 import { OfficialLetterhead } from './OfficialLetterhead';
 import { FieldReports } from './FieldReports';
@@ -40,12 +40,13 @@ import { Empty, SkeletonTable } from './ui';
 import { roleNames, staffPortalRoleError, type StaffPortalRole } from '../shared/staffAccess';
 import { LoginRoles, type LoginRole } from './LoginRoles';
 
+const DeployedEmployees = lazy(() => import('./DeployedEmployees'));
 const StaffAccess = lazy(() => import('./StaffAccess'));
 
 const groups = [
   { name: 'Workspace', links: [['overview', 'Overview', LayoutDashboard], ['employees', 'Employees', Users], ['projects', 'Projects', BriefcaseBusiness]] },
   { name: 'Documents & Pay', links: [['offers', 'Offer letters', FileText], ['agreements', 'Agreements', FileSignature], ['payslips', 'Payslips', Receipt], ['experience', 'Experience letters', FileBadge2], ['letterhead', 'Official Letterhead', FileText], ['field-survey', 'Field Election Survey Letter', FileText], ['political-survey-telecaller', 'Political Survey Telecaller', FileText]] },
-  { name: 'Operations', links: [['government', 'Government projects', Landmark], ['credentials', 'TL / ASM Credentials', KeyRound], ['attendance', 'Daily attendance', CalendarCheck], ['performance', 'Performance tracking', ChartNoAxesCombined], ['reports', 'Jio Fiber & GPay Reports', ClipboardList]] },
+  { name: 'Operations', links: [['government', 'Government projects', Landmark], ['deployed-employees', 'Deployed employees', Users], ['credentials', 'TL / ASM Credentials', KeyRound], ['attendance', 'Daily attendance', CalendarCheck], ['performance', 'Performance tracking', ChartNoAxesCombined], ['reports', 'Jio Fiber & GPay Reports', ClipboardList]] },
   { name: 'Administration', links: [['leave-requests', 'Leave requests', CalendarCheck], ['profile-corrections', 'Profile corrections', FilePenLine], ['settings', 'Settings', Settings], ['staff-access', 'Staff access', ShieldCheck], ['templates', 'Document wording', FilePenLine], ['audit', 'Activity log', History]] },
 ] as const;
 const allLinks = groups.flatMap(group => [...group.links]);
@@ -465,7 +466,7 @@ function Workspace({ user, staff, onSignOut }: { user: User; staff: PortalSessio
         <div className="identity"><div className="initial" aria-hidden="true">{staff.displayName.charAt(0)}</div><div><strong>{staff.displayName}</strong><small>{roleNames[staff.role]}</small></div><button type="button" className="icon-button topbar-sign-out" aria-label="Sign out" onClick={onSignOut}><LogOut size={18} aria-hidden="true"/></button></div>
       </header>
       <main id="main-content" className="content">
-        {(staff.role !== 'admin' || (section !== 'staff-access' && (!staff.employeePortalEnabled || !['leave-requests', 'profile-corrections'].includes(section)))) && section !== 'attendance' && section !== 'overview' && section !== 'projects' && section !== 'employees' && section !== 'offers' && section !== 'agreements' && section !== 'experience' && section !== 'letterhead' && section !== 'field-survey' && section !== 'political-survey-telecaller' && section !== 'payslips' && section !== 'performance' && !(section === 'reports' && !isSoon(section)) && (section !== 'government' || sectionQuery === 'records=1') && <div className="page-head"><div><p className="eyebrow">HR &amp; Operations</p><h1>{title}</h1></div>
+        {(staff.role !== 'admin' || (section !== 'staff-access' && (!staff.employeePortalEnabled || !['leave-requests', 'profile-corrections'].includes(section)))) && section !== 'attendance' && section !== 'overview' && section !== 'projects' && section !== 'employees' && section !== 'deployed-employees' && section !== 'offers' && section !== 'agreements' && section !== 'experience' && section !== 'letterhead' && section !== 'field-survey' && section !== 'political-survey-telecaller' && section !== 'payslips' && section !== 'performance' && !(section === 'credentials' && !isSoon(section)) && !((section === 'templates' || section === 'audit') && !isSoon(section) && staff.role === 'admin') && !(section === 'reports' && !isSoon(section)) && (section !== 'government' || sectionQuery === 'records=1') && <div className="page-head"><div><p className="eyebrow">HR &amp; Operations</p><h1>{title}</h1></div>
         </div>}
         {error && <div className="error" role="alert">{error} <button onClick={() => void reload()}>Refresh records</button></div>}
         {section === 'overview' && <Overview user={user} staff={staff} soon={held} offersInReview={review} offersLoading={loading && canRead} onNavigate={hash => { window.location.hash = hash; }}
@@ -475,7 +476,7 @@ function Workspace({ user, staff, onSignOut }: { user: User; staff: PortalSessio
           })}/>}
         {ready.has(section) && section !== 'overview' && !canRead && <p role="alert" className="error">This register is restricted to HR staff and administrators.</p>}
         {isSoon(section) && <ComingSoon title={title}/>}
-        {section === 'employees' && canRead && !isSoon('employees') && <>
+        {section === 'employees' && canRead && !isSoon('employees') && <div className="staff-employees-page">
           <div className="module-intro employee-intro"><div><h1>Employees &amp; Onboarding</h1>
             <p>Add personnel records, configure On-Roll or Target-Based pay, and prepare offer letters.</p></div>
             <div className="header-actions">
@@ -499,7 +500,7 @@ function Workspace({ user, staff, onSignOut }: { user: User; staff: PortalSessio
             setProfile(saved); setEditEmployee(false); await reload();
           }}/>}
           <div className="panel employee-directory-filters">
-              <label className="search"><Search size={17}/><input aria-label="Search employees" value={query} onChange={event => { setQuery(event.target.value); setAdditionalEmployees(null); }} placeholder="Search by ID, name, designation, project, or manager"/></label>
+              <label className="search"><Search size={17}/><input aria-label="Search employees" value={query} onChange={event => { setQuery(event.target.value); setAdditionalEmployees(null); }} placeholder="Search employees"/></label>
               <div className="employee-model-filter" role="group" aria-label="Compensation model filter">
                 {[['', 'All Models'], ['fixed', 'On-Roll'], ['target', 'Target-Based']].map(([value, label]) =>
                   <button type="button" key={label} aria-pressed={employeeModel === value}
@@ -544,12 +545,12 @@ function Workspace({ user, staff, onSignOut }: { user: User; staff: PortalSessio
             onDelete={staff.role === 'admin' ? () => del.ask({ type: 'employees', id: profile.id, name: profile.name }) : undefined}
             onPrepareOffer={profile.status === 'Active' && !isSoon('offers') ? () => prepareOffer(profile) : undefined}
             onOpen={setSelected} onOpenArchive={setArchived}/>}
-        </>}
-        {section === 'offers' && canRead && !isSoon('offers') && <>
+        </div>}
+        {section === 'offers' && canRead && !isSoon('offers') && <div className="offer-center">
           <header className="offer-center-header">
             <div><h1>{voidedOffers ? 'Voided offer history' : 'Offer Letters Center'}</h1>
               <p>{voidedOffers
-                ? 'Cancelled letters are kept here for reference.' : 'Create offer letters, preview documents, and download PDFs.'}</p></div>
+                ? 'Cancelled letters are kept here for reference.' : 'Draft, preview, and download offer letters.'}</p></div>
             <div className="offer-center-controls">
               <ReportButton user={user} report="offers"/>
               {!voidedOffers && <button className="button primary" onClick={() => { setOfferEmployee(null); setCreateOffer(true); setSelected(null); }}><Plus size={16}/> New offer letter</button>}
@@ -595,8 +596,8 @@ function Workspace({ user, staff, onSignOut }: { user: User; staff: PortalSessio
                     <button className="button offer-card-open" onClick={() => { setError(''); setSelected(offer); }}><FileText size={16}/> Open offer letter</button>
                     <PdfPreviewButton documentName={employee.name} onClick={() => { setError(''); setOfferPreviewOnly(true); setSelected(offer); }}/>
                     {staff.role === 'admin' && offer.state === 'draft' && !offer.localReference &&
-                      <button type="button" className="button" aria-label={'Discard draft offer for ' + employee.name} disabled={busy}
-                        onClick={() => del.ask({ type: 'offers', id: offer.id, name: employee.name, discardDraft: true })}><Trash2 size={16} aria-hidden="true"/> Discard</button>}
+                      <button type="button" className="button offer-card-discard" title="Discard draft" aria-label={'Discard draft offer for ' + employee.name} disabled={busy}
+                        onClick={() => del.ask({ type: 'offers', id: offer.id, name: employee.name, discardDraft: true })}><Trash2 size={16} aria-hidden="true"/><span>Discard</span></button>}
                     {voidedOffers && staff.role === 'admin' && offer.voidedAt &&
                       <button type="button" className="icon-button delete-action" title="Delete offer letter" aria-label={'Delete offer letter for ' + employee.name} disabled={busy}
                         onClick={() => del.ask({ type: 'offers', id: offer.id, name: employee.name })}><Trash2 size={17} aria-hidden="true"/></button>}
@@ -613,7 +614,7 @@ function Workspace({ user, staff, onSignOut }: { user: User; staff: PortalSessio
             {offerSearch?.more && <p className="empty">Showing the first matches. Type more of the name or code to narrow them.</p>}
             {!loading && !offerSearch && !isOfferQueue && offers.next && <button className="button more" disabled={busy} onClick={() => void loadMore('offers')}>Load more</button>}
           </section>
-        </>}
+        </div>}
         {section === 'letterhead' && !isSoon(section) && staff.role === 'admin' &&
           <OfficialLetterhead key={user.uid} user={user} canStamp/>}
         {section === 'templates' && !isSoon(section) && (staff.role === 'admin' ? <TemplateEditor key={initialTemplateDoc} user={user} initialDoc={initialTemplateDoc}/> : <p role="alert" className="error">Only administrators can change document wording.</p>)}
@@ -626,6 +627,7 @@ function Workspace({ user, staff, onSignOut }: { user: User; staff: PortalSessio
         {section === 'profile-corrections' && !isSoon(section) && (staff.role === 'admin' && staff.employeePortalEnabled ? <AdminProfileCorrections user={user}/> : <p role="alert">Only administrators can review profile corrections.</p>)}
         {section === 'leave-requests' && !isSoon(section) && (staff.role === 'admin' && staff.employeePortalEnabled ? <AdminLeavePage user={user}/> : <p role="alert">Only administrators can manage leave.</p>)}
         {section === 'settings' && staff.role === 'admin' && <EmployeePortalSettings user={user} employeeAccessEnabled={Boolean(staff.employeePortalEnabled)}/>}
+        {section === 'deployed-employees' && !isSoon(section) && staff.role === 'admin' && <Suspense fallback={<SkeletonTable columns={8}/>}><DeployedEmployees user={user}/></Suspense>}
         {isModule(section) && section !== 'reports' && !isSoon(section) && <ModuleRegister key={section + sectionQuery} templateEditingHeld={isSoon('templates')} module={section === 'government' && sectionQuery !== 'records=1' && canReadModule('agreements', staff.role) ? 'agreements' : section} governmentOnly={section === 'government' && sectionQuery !== 'records=1' && canReadModule('agreements', staff.role)} user={user} staff={staff} openNewProject={section === 'projects' && new URLSearchParams(sectionQuery).get('new') === '1'} queue={new URLSearchParams(sectionQuery).get('states') ?? ''} agreementHistory={new URLSearchParams(sectionQuery).get('view') === 'voided'}/>}
         {archived && <ModuleDocument user={user} staff={staff} record={archived} onClose={() => setArchived(null)}/>}
         {selected && <DocumentViewer key={selected.id + (selected.voidedAt ?? '')} offer={selected} staff={staff} pdf={pdf} busy={busy} error={error} previewOnly={offerPreviewOnly}
@@ -733,14 +735,14 @@ function DocumentViewer({ offer, staff, pdf, busy, error, previewOnly, onClose, 
     'approve-and-issue': 'Approve & issue',
     approve: 'Approve offer',
   };
-  return <dialog ref={setDialog} className={previewOnly ? 'viewer offer-viewer full-pdf-viewer' : 'viewer offer-viewer'} aria-labelledby="offer-preview-title" onClose={onClose} onCancel={event => { event.preventDefault(); onClose(); }}>
+  return <dialog ref={setDialog} className={previewOnly ? 'viewer document-viewer offer-viewer full-pdf-viewer' : 'viewer document-viewer offer-viewer'} aria-labelledby="offer-preview-title" onClose={onClose} onCancel={event => { event.preventDefault(); onClose(); }}>
     <header className="panel-title"><div><h2 id="offer-preview-title">Offer letter · {offer.employee.name}</h2><p>{offer.localReference ? 'Sample' : offer.state === 'issued' ? documentStatus(offer) : offerStatus[offer.state]} · Version {offer.version ?? 1} · {displayDate(offer.letterDate)}</p></div><button className="icon-button" aria-label="Close document" onClick={onClose}><X size={20}/></button></header>
     {error && <p className="error" role="alert">{isModuleLoadError(error) ? <>
       The PDF viewer could not load. Refresh the dashboard, then open this offer again.{' '}
       <button type="button" className="text-link" onClick={refreshPortal}>Refresh dashboard</button>
     </> : error}</p>}
-    {(pdf || !error) && (previewOnly ? <ScrollablePdfPreview blob={pdf?.blob}/> : <EmbeddedPdfPreview
-      src={pdf ? pdf.url + '#view=FitH' : undefined} title={offer.state === 'issued' ? 'Issued PDF' : 'Draft PDF preview'}/>)}
+    {(pdf || !error) && <DocumentPdfPreview pdf={pdf} previewOnly={previewOnly} fitWidth
+      title={offer.state === 'issued' ? 'Issued PDF' : 'Draft PDF preview'}/>}
     {(offer.voidReason || offer.revisionReason) && <p className="detail-alert">{offer.voidReason ? 'Void reason' : 'Revision reason'} · {offer.voidReason ?? offer.revisionReason}</p>}
     {pdf && <div className="viewer-bar">
       {!previewOnly && !offer.localReference && staff.role === 'admin' && offer.state === 'draft' && <div className="record-actions">

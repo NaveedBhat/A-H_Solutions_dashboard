@@ -1,7 +1,8 @@
+import { ScrollablePdfPreview, type PdfPreviewSource } from './ScrollablePdfPreview';
 import { Download, FileText, Printer, RotateCw } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { businessDate } from '../shared/domain';
-import { fieldSurveySchema, surveyPaymentBases, surveyRoles, surveyValidity, telecallerRole, telecallerSchema, telecallerTenure, type SurveyLetterModule, type TelecallerInput, type FieldSurveyInput } from '../shared/fieldSurvey';
+import { fieldSurveySchema, surveyPaymentBases, surveyRoles, surveyValidity, telecallerRole, telecallerSchema, type SurveyLetterModule, type TelecallerInput, type FieldSurveyInput } from '../shared/fieldSurvey';
 import type { ModuleRecord } from '../shared/modules';
 import type { AgreementEmployee } from './AgreementForm';
 import type { ModuleOptions } from './ModuleForm';
@@ -28,13 +29,14 @@ export function FieldSurveyForm({ module, existing, options, busy, loadEmployee,
   });
   const [loadingEmployee, setLoadingEmployee] = useState(false);
   const [formError, setFormError] = useState('');
-  const [preview, setPreview] = useState<{ fields: FormFields; url?: string; error?: string }>();
+  const [preview, setPreview] = useState<{ fields: FormFields; pdf?: PdfPreviewSource; error?: string }>();
   const result = schema.safeParse({ ...fields, stipend: Math.round(Number(fields.stipend) * 100) });
   const valid = result.success;
   const referenceError = !result.success && result.error.issues.some(issue => issue.path[0] === 'reference')
     ? 'Enter a reference using letters, numbers, slashes, periods, underscores or hyphens.'
     : undefined;
-  const previewUrl = preview?.fields === fields ? preview.url : undefined;
+  const pdf = preview?.fields === fields ? preview.pdf : undefined;
+  const previewUrl = pdf?.url;
   const previewError = preview?.fields === fields ? preview.error : undefined;
 
   useEffect(() => {
@@ -51,8 +53,9 @@ export function FieldSurveyForm({ module, existing, options, busy, loadEmployee,
       try {
         const bytes = await buildPdf({ kind: 'module', record }, true);
         if (active) {
-          url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
-          setPreview({ fields, url });
+          const blob = new Blob([bytes], { type: 'application/pdf' });
+          url = URL.createObjectURL(blob);
+          setPreview({ fields, pdf: { url, blob } });
         }
       } catch (error) {
         if (active) setPreview({ fields, error: (error as Error).message });
@@ -129,7 +132,7 @@ export function FieldSurveyForm({ module, existing, options, busy, loadEmployee,
         {field('phone', 'Contact number', { type: 'tel', required: false, maxLength: 32, placeholder: 'e.g. +91 98XXX XXXXX' })}
         {!telecaller && field('joiningDate', 'Date of joining', { type: 'date' })}
         <div className={telecaller ? undefined : "agreement-wide"}>{field('email', 'Email ID', { type: 'email', required: false, maxLength: 120, placeholder: 'e.g. name@example.com' })}</div>
-        <label className="agreement-wide">Residential address<textarea rows={2} maxLength={240} placeholder="House number, locality, district, state and PIN code" value={fields.address}
+        <label className="agreement-wide">Residential address<textarea rows={2} maxLength={240} placeholder="House no., locality, district and PIN" value={fields.address}
           onChange={event => change('address', event.currentTarget.value)}/></label>
         <div className="agreement-wide survey-designation">
           <div className="survey-field-heading">
@@ -142,11 +145,13 @@ export function FieldSurveyForm({ module, existing, options, busy, loadEmployee,
           <input id="survey-designation" required maxLength={70} placeholder={telecaller ? telecallerRole : "e.g. Field Enumerator"} value={fields.position}
             onChange={event => change('position', event.currentTarget.value)}/>
         </div>
-        {!telecaller && <div className="agreement-wide">{field('area', 'Assigned Constituency / Survey Area', { maxLength: 110, placeholder: 'e.g. Srinagar, Lal Chowk constituency' })}</div>}
-        <div className="agreement-card survey-subpanel agreement-wide">
-          {field('startDate', telecaller ? 'Start date (open-ended until completion)' : 'Project start date', { type: 'date' })}
-          {fields.startDate && <small>{telecaller ? telecallerTenure(fields.startDate) : surveyValidity(fields.startDate)}</small>}
-          {telecaller && field('stipend', 'Fixed monthly salary / compensation (INR)', { type: 'number', placeholder: 'e.g. 12000' })}
+        {!telecaller && <div className="agreement-wide">{field('area', 'Assigned Constituency / Survey Area', { maxLength: 110, placeholder: 'e.g. Lal Chowk, Srinagar' })}</div>}
+        <div className={`agreement-card survey-subpanel agreement-wide${telecaller ? ' survey-telecaller-pay' : ''}`}>
+          {field('startDate', telecaller ? 'Start date' : 'Project start date', { type: 'date' })}
+          {telecaller
+            ? field('stipend', 'Monthly salary (INR)', { type: 'number', placeholder: 'e.g. 12000' })
+            : fields.startDate && <small>{surveyValidity(fields.startDate)}</small>}
+          {telecaller && <small>Engagement ends when the project is complete.</small>}
         </div>
         {!telecaller && <div className="agreement-card survey-subpanel agreement-wide">
           <h3>Salary / Stipend</h3>
@@ -174,9 +179,9 @@ export function FieldSurveyForm({ module, existing, options, busy, loadEmployee,
           <a className="button" href={previewUrl} download={(fields.reference.replace(/[^a-z0-9-]/gi, '-') || 'AH-' + module) + '-draft.pdf'}><Download size={16}/> Download draft</a>
         </div>}
       </div>
-      {previewUrl ? <iframe className="event-letter-pdf" title={telecaller ? "Political Survey Telecaller A4 preview" : "Field Election Survey Letter A4 preview"} src={previewUrl}/>
+      {pdf ? <ScrollablePdfPreview title={telecaller ? "Political Survey Telecaller A4 preview" : "Field Election Survey Letter A4 preview"} blob={pdf.blob}/>
         : !previewError && <div className="survey-preview-empty"><FileText size={23} aria-hidden="true"/>
-          <p role="status">{valid ? 'Preparing the A4 preview…' : 'Complete the required fields to preview the letter.'}</p>
+          <p role="status">{valid ? 'Preparing the A4 preview…' : 'Fill in the required fields to see the PDF.'}</p>
         </div>}
     </section>
   </div>;

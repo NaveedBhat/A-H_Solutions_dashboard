@@ -4,13 +4,14 @@ import type { User } from 'firebase/auth';
 import type { DeleteType } from '../shared/domain';
 import { api } from './client';
 
-export type DeleteTarget = { type: DeleteType; id: string; name: string; discardDraft?: true };
+export type DeleteTarget = { type: DeleteType; id: string; name: string; discardDraft?: true; revision?: string };
 
 /** What the person is told will happen, in plain words. Every kind ends with the same warning. */
 const consequences: Record<DeleteType, (name: string) => string> = {
   staff: name => `${name} loses staff access immediately. Their staff account and any linked Field credentials are permanently removed from the portal database.`,
   offers: name => `The offer letter for ${name} is removed, and its issued PDF is deleted from storage.`,
   employees: name => `${name} is removed together with their offer letters, agreements, payslips, experience letters, field survey letters, telecaller letters, attendance, performance and report entries, history, and all of their stored PDFs.`,
+  'deployed-employees': name => `The deployment record for ${name} will be removed from the Deployed Employees register.`,
   projects: name => `The project “${name}” is removed. This only works when no employee or field account is assigned to it.`,
   government: name => `The government project “${name}” and its milestones are removed. This only works when no employee or field account is assigned to it.`,
   credentials: name => `The field account for ${name} is removed, so they can no longer sign in to the portal.`,
@@ -55,7 +56,7 @@ export function useDelete(user: User, onDeleted: (target: DeleteTarget) => void 
     if (!target) return;
     setBusy(true); setError('');
     try {
-      await api(user, '/delete', { type: target.type, id: target.id, discardDraft: target.discardDraft });
+      await api(user, '/delete', { type: target.type, id: target.id, discardDraft: target.discardDraft, revision: target.revision });
       close();
       await onDeleted(target);
     } catch (failure) {

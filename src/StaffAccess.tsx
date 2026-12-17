@@ -24,12 +24,12 @@ function AccessForm({ account, busy, onCancel, onSave }: {
     onSave(account ? access : { ...access, email: String(data.get('email')), displayName: String(data.get('displayName')) });
   }
 
-  return <form className="record-form" onSubmit={submit}>
+  return <form className="record-form staff-access-form" onSubmit={submit}>
     <h2>{account ? 'Edit access for ' + account.displayName : 'Add staff access'}</h2>
     <div className="form-grid">
       {!account && <>
-        <label>Full name<input name="displayName" required maxLength={120} autoFocus/></label>
-        <label>Work email<input name="email" type="email" required maxLength={250}/></label>
+        <label>Full name<input name="displayName" placeholder="e.g. Amina Dar" required maxLength={120} autoFocus/></label>
+        <label>Work email<input name="email" type="email" placeholder="e.g. name@company.com" required maxLength={250}/></label>
       </>}
       <div className="portal-select-field"><span>Role</span><PortalSelect label="Role" value={role} autoFocus={Boolean(account)} onChange={value => setRole(value === 'admin' ? 'admin' : 'hr')}>
         {staffPortalRoles.map(value => <option value={value} key={value}>{roleNames[value]}</option>)}</PortalSelect></div>

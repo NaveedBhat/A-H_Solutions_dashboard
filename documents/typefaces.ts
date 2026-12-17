@@ -14,8 +14,8 @@ export type DocumentFonts = readonly [Uint8Array, Uint8Array];
 const fontName = 'A&H Document Sans';
 const styles = ['normal', 'bold'] as const;
 
-export function createDocument(fonts?: DocumentFonts) {
-  const pdf = new jsPDF({ unit: 'mm', format: 'a4', putOnlyUsedFonts: true, compress: true });
+export function createDocument(fonts?: DocumentFonts, orientation: 'portrait' | 'landscape' = 'portrait') {
+  const pdf = new jsPDF({ orientation, unit: 'mm', format: 'a4', putOnlyUsedFonts: true, compress: true });
   fonts?.forEach((font, index) => {
     const filename = documentFontPaths[index].split('/').at(-1)!;
     pdf.addFileToVFS(filename, toBase64(font));

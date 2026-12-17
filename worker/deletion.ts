@@ -11,7 +11,7 @@ import { payrollWrite } from './payrollRuns';
 /** The fields of any stored record that deleting it has to look at. */
 type Stored = {
   id: string; state?: string; objectKey?: string; replacesId?: string; replacementId?: string; supersededAt?: string; voidedAt?: string;
-  localReference?: boolean; accountUid?: string; attendanceClockOpen?: boolean; updatedAt?: string;
+  localReference?: boolean; revision?: string; accountUid?: string; attendanceClockOpen?: boolean; updatedAt?: string;
   input?: { period?: string; employeeId?: string };
   title?: string; name?: string; displayName?: string; employee?: { name?: string };
 };
@@ -39,7 +39,7 @@ async function deleteFiles(env: Env, keys: string[]) {
 export async function deleteApi(request: Request, env: Env, staff: Staff) {
   if (request.method !== 'POST') throw new HttpError(405, 'Method is unavailable.');
   if (staff.role !== 'admin') throw new HttpError(403, 'Only administrators can delete records.');
-  const { type, id, discardDraft } = deleteRequestSchema.parse(await body(request));
+  const { type, id, discardDraft, revision } = deleteRequestSchema.parse(await body(request));
   if (heldSections(env).includes(type)) throw new HttpError(403, 'This section is coming soon.');
 
   const db = database(env);
@@ -47,6 +47,9 @@ export async function deleteApi(request: Request, env: Env, staff: Staff) {
   const stored = await db.get<Stored>(collection, id);
   if (!stored) throw new HttpError(404, 'This record was not found. It may already have been deleted.');
   const record = stored.data;
+  if (type === 'deployed-employees' && (!revision || record.revision !== revision)) {
+    throw new HttpError(409, 'This record changed. Refresh the register before deleting it.');
+  }
   const now = new Date().toISOString();
   const writes: Write[] = [{ collection, id, data: {}, remove: true, updateTime: stored.updateTime }];
   const files = record.objectKey ? [record.objectKey] : [];

@@ -1,3 +1,4 @@
+import { deployedEmployeesCollection } from '../shared/deployedEmployees';
 import type { Offer } from '../shared/domain';
 import type { ModuleRecord } from '../shared/modules';
 import { isLocalDemo, type Env } from './environment';
@@ -52,6 +53,7 @@ function searchClause(phrase?: string | null, collection?: string, includeEmploy
   if (collection === 'portal_field-survey') fields.push('$.input.reference', '$.input.area', '$.input.position');
   if (collection === 'portal_agreements') fields.push('$.input.particulars.code', '$.input.particulars.address', '$.input.customDesignation', '$.input.position');
   if (collection === 'portal_attendance') fields.push('$.attendanceEmployee.code');
+  if (collection === deployedEmployeesCollection) fields.push('$.phone', '$.department', '$.location', '$.compensationModel');
   if (includeEmployeeDetails) fields.push('$.project', '$.manager');
   const haystack = fields.map(part).join("||' '||");
   return { sql: ` AND lower(${haystack}) LIKE ? ESCAPE '\\'`, values: [`%${text.replace(/[\\%_]/g, match => '\\' + match)}%`] };

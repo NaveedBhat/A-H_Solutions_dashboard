@@ -32,17 +32,20 @@ export function AuditLog({ user }: { user: User }) {
   useEffect(() => { void load(); }, [load]);
   const text = filter.trim().toLowerCase();
   const shown = text ? items.filter(item => `${item.actor} ${sentence(item.action)} ${item.recordId}`.toLowerCase().includes(text)) : items;
-  return <section className="panel">
-    <header className="panel-title"><div><h2>Activity log</h2><p>Every change made in the portal, newest first. Entries cannot be edited or removed.</p></div>
+  return <section className="panel audit-log">
+    <header className="panel-title"><div><h1>Activity log</h1><p>Every change made in the portal, newest first. Entries cannot be edited or removed.</p></div>
       <div className="audit-tools"><label className="search"><Search aria-hidden="true"/><input aria-label="Filter the loaded activity" value={filter} onChange={event => setFilter(event.target.value)} placeholder="Filter by person or action"/></label><ReportButton user={user} report="activity-log"/></div>
     </header>
     {summary && <div className="audit-summary">
-      <p><strong>{summary.total.toLocaleString('en-IN')}</strong> entries{summary.oldest ? <> · since {new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeZone: 'Asia/Kolkata' }).format(new Date(summary.oldest))}</> : null}.
-        Entries older than {summary.keepDays} days are deleted automatically, from this list and from the database. Routine work (check-ins, field reports) is not logged because it is already on its own record. The full backup includes the log if you want to keep older history.</p>
+      <p><strong>{summary.total.toLocaleString('en-IN')}</strong> entries{summary.oldest ? <> · since {new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeZone: 'Asia/Kolkata' }).format(new Date(summary.oldest))}</> : null}.</p>
+      <details className="audit-retention">
+        <summary>Retention and backups</summary>
+        <p>Entries older than {summary.keepDays} days are deleted automatically, from this list and from the database. Routine work (check-ins, field reports) is not logged because it is already on its own record. The full backup includes the log if you want to keep older history.</p>
+      </details>
     </div>}
     {error && <p className="error" role="alert">{error}</p>}
     <div className="table-wrap stack"><table className="audit-table"><thead><tr><th scope="col">When</th><th scope="col">Who</th><th scope="col">Action</th><th scope="col">Record</th></tr></thead>
-      <tbody>{shown.map(item => <tr key={item.id}><td data-label="When">{when(item.at)}</td><td data-label="Who">{item.actor}</td><td data-label="Action">{sentence(item.action)}{item.detail && <small className="audit-detail">{item.detail}</small>}</td><td data-label="Record"><code>{item.recordId.slice(0, 18)}</code></td></tr>)}</tbody></table></div>
+      <tbody>{shown.map(item => <tr key={item.id}><td data-label="When"><time dateTime={item.at}>{when(item.at)}</time></td><td data-label="Who">{item.actor}</td><td data-label="Action"><span>{sentence(item.action)}</span>{item.detail && <small className="audit-detail">{item.detail}</small>}</td><td data-label="Record"><code title={item.recordId}>{item.recordId.slice(0, 18)}</code></td></tr>)}</tbody></table></div>
     {!shown.length && !loading && <p className="empty">{text ? 'No loaded entries match. Load more to look further back.' : 'Nothing has been recorded yet.'}</p>}
     {loading && !items.length && <SkeletonTable columns={4}/>}
     {next && !loading && <button className="button more" onClick={() => void load(next)}>Load older entries</button>}

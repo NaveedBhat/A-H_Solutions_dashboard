@@ -32,6 +32,11 @@ function asset(path: string) {
   return pending;
 }
 
+export async function documentBrand() {
+  const [logo, regular, bold] = await Promise.all([asset(documentLogoPath), ...documentFontPaths.map(asset)]);
+  return { logo, fonts: [regular, bold] as const };
+}
+
 export async function companyStamp(user: User): Promise<Uint8Array> {
   return new Uint8Array(await (await request(user, '/brand/stamp')).arrayBuffer());
 }

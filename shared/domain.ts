@@ -37,9 +37,9 @@ export const documentRevisionSchema = z.object({
 });
 export const documentStatus = (record: DocumentVersion) => record.voidedAt ? 'Voided' : record.supersededAt ? 'Superseded' : 'Issued';
 /** Everything an administrator can delete for good. */
-export const deleteTypes = ['offers', 'employees', 'projects', 'government', 'credentials', 'agreements', 'payslips', 'experience', 'political-survey-telecaller', 'field-survey', 'attendance', 'performance', 'reports', 'staff'] as const;
+export const deleteTypes = ['offers', 'employees', 'deployed-employees', 'projects', 'government', 'credentials', 'agreements', 'payslips', 'experience', 'political-survey-telecaller', 'field-survey', 'attendance', 'performance', 'reports', 'staff'] as const;
 export type DeleteType = (typeof deleteTypes)[number];
-export const deleteRequestSchema = z.object({ type: z.enum(deleteTypes), id: identifier, discardDraft: z.literal(true).optional() });
+export const deleteRequestSchema = z.object({ type: z.enum(deleteTypes), id: identifier, discardDraft: z.literal(true).optional(), revision: z.uuid().optional() });
 export const offerDraftSchema = z.object({ employeeId: identifier, letterDate: date });
 export const offerActionSchema = z.object({ action: z.enum(['submit', 'approve', 'issue', 'approve-and-issue']) });
 export type OfferAction = z.infer<typeof offerActionSchema>['action'];

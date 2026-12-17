@@ -14,6 +14,8 @@ import { canReadModule, documentModules, isFieldLeader, type ModuleKey, type Mod
 
 import { body, HttpError, json, noCache } from './http';
 import { moduleApi, visibleProjects } from './modules';
+import { deployedEmployeesApi } from './deployedEmployees';
+import { deployedEmployeesPath } from '../shared/deployedEmployees';
 import { reviseDocument } from './documentVersions';
 import { FieldSurveyOverflow } from '../documents/fieldSurveyPdf';
 import { UnsupportedDocumentText } from '../documents/typefaces';
@@ -137,6 +139,9 @@ async function api(request: Request, env: Env) {
   }
   const payroll = url.pathname.match(/^\/api\/payroll-runs\/([^/]+)$/);
   if (payroll) return payrollRun(request, env, staff, payroll[1]);
+  if (url.pathname === '/api' + deployedEmployeesPath || /^\/api\/modules\/deployed-employees\/[0-9a-f-]{36}$/.test(url.pathname)) {
+    return deployedEmployeesApi(request, env, staff, url);
+  }
   if (url.pathname.startsWith('/api/modules/')) return moduleApi(request, env, staff);
 
   // Employee and offer registers are limited to HR and administrators.

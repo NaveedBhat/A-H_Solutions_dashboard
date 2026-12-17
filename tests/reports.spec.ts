@@ -69,6 +69,10 @@ test('every page has a clean CSV download', async ({ page }) => {
 });
 
 test('the full report is one ZIP with a CSV per page, and the Activity log records who took it', async ({ page, request }) => {
+  await page.route('**/api/modules/deployed-employees', route => route.fulfill({ json: { items: [{
+    name: 'Sample Deployment', phone: '0194-2345678', joiningDate: '2026-12-10', department: 'Operations',
+    location: 'Srinagar', compensationModel: 'On Roll – Second Party', salary: 2_475_025,
+  }], next: null } }));
   await signIn(page, 'admin', '#overview');
   const button = page.getByRole('button', { name: 'Download full report (ZIP)' });
   await expect(button).toBeVisible();
@@ -77,7 +81,7 @@ test('the full report is one ZIP with a CSV per page, and the Activity log recor
   const files = unzip(readFileSync((await download.path())!));
   const names = [...files.keys()];
   expect(names[0]).toBe('00-README.txt');
-  for (const part of ['Employees', 'Offer-letters', 'Projects', 'Government-projects', 'Agreements', 'Payslips', 'Experience-letters', 'TL-ASM-credentials', 'Daily-attendance',
+  for (const part of ['Employees', 'Deployed-Employees', 'Offer-letters', 'Projects', 'Government-projects', 'Agreements', 'Payslips', 'Experience-letters', 'TL-ASM-credentials', 'Daily-attendance',
     'Performance-tracking', 'Jio-Fiber-and-GPay-reports', 'Field-Election-Survey-Letters', 'Political-Survey-Telecaller-Letters',
     'Leave-requests', 'Profile-corrections', 'Staff-access', 'Document-wording-history', 'Activity-log']) {
     expect(names.some(name => /^\d\d-/.test(name) && name.endsWith(part + '.csv')), part).toBe(true);
@@ -87,9 +91,14 @@ test('the full report is one ZIP with a CSV per page, and the Activity log recor
   expect(readme).toContain('Prepared by:  Portal Admin (Administrator)');
   expect(readme).toContain('Confidential');
   for (const name of names.filter(name => name.endsWith('.csv'))) expect(readme, name).toContain(name);
-  const employees = rowsOf(files.get(names.find(name => name.endsWith('-Employees.csv'))!)!);
+  const employees = rowsOf(files.get(names.find(name => /^\d\d-Employees\.csv$/.test(name))!)!);
   expect(employees[0]).toContain('"Employee ID","Name","Job title"');
   expect(employees.length).toBeGreaterThan(1);
+  const deployed = table(files.get(names.find(name => name.endsWith('-Deployed-Employees.csv'))!)!);
+  expect(deployed).toEqual([{
+    Name: 'Sample Deployment', 'Phone number': '0194-2345678', 'Date of joining': '2026-12-10',
+    Department: 'Operations', Location: 'Srinagar', 'Compensation Model': 'On Roll – Second Party', 'Salary (INR)': '24750.25',
+  }]);
 
   const token = await (await request.post('http://127.0.0.1:9191/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=local-emulator',
     { data: { email: 'admin@example.test', password, returnSecureToken: true } })).json();
@@ -105,13 +114,24 @@ test('people only get the reports their role may see', async ({ page }) => {
   expect(hrNames).toContain('Employees');
   expect(hrNames).toContain('Political-Survey-Telecaller-Letters');
   expect(hrNames).toContain('Field-Election-Survey-Letters');
-  for (const forbidden of ['Payslips', 'Staff-access', 'Activity-log', 'credentials', 'Document-wording', 'Leave-requests', 'Profile-corrections']) expect(hrNames, forbidden).not.toContain(forbidden);
+  for (const forbidden of ['Deployed-Employees', 'Payslips', 'Staff-access', 'Activity-log', 'credentials', 'Document-wording', 'Leave-requests', 'Profile-corrections']) expect(hrNames, forbidden).not.toContain(forbidden);
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
   await page.getByRole('dialog', { name: 'Sign out?' }).getByRole('button', { name: 'Sign out', exact: true }).click();
+  const deploymentRequests: string[] = [];
+  await page.route('**/api/session', async route => {
+    const response = await route.fetch();
+    const session = await response.json();
+    await route.fulfill({ response, json: { ...session, heldSections: ['deployed-employees'] } });
+  });
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === '/api/modules/deployed-employees') deploymentRequests.push(request.url());
+  });
   await signIn(page, 'admin', '#overview');
   const [adminZip] = await Promise.all([page.waitForEvent('download', { timeout: 60_000 }), page.getByRole('button', { name: 'Download full report (ZIP)' }).click()]);
   const adminNames = [...unzip(readFileSync((await adminZip.path())!)).keys()].join(' ');
   for (const included of ['Employees', 'Payslips', 'Staff-access', 'Activity-log']) expect(adminNames, included).toContain(included);
+  expect(adminNames).not.toContain('Deployed-Employees');
+  expect(deploymentRequests).toEqual([]);
 });
 
 /** Reads a CSV into objects keyed by column name. */

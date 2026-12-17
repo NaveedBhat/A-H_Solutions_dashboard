@@ -1,3 +1,4 @@
+import { ChangePassword } from './ChangePassword';
 import { EmployeeDocuments } from './EmployeeDocuments';
 import { useConfirmSignOut } from './ConfirmSignOut';
 import { ProfileCorrectionForm, WorkEmail } from './ProfileCorrections';
@@ -209,7 +210,7 @@ export function EmployeeWorkspace({ user, profile, onSignOut }: {
         </section>}
         {actionError && !checkInDialog.current?.open && !checkOutDialog.current?.open && <p className="employee-feedback error" role="alert">{actionError}</p>}
         {notice && page !== 'profile' && <p className="employee-feedback" role="status">{notice}</p>}
-        {page === 'leave' ? <EmployeeLeavePage user={user} leave={leave}/> : page === 'profile' ? <><ProfileCard profile={profile} initials={initials} full/><EmployeeDocuments user={user}/><ProfileCorrectionForm user={user}/></> : <>
+        {page === 'leave' ? <EmployeeLeavePage user={user} leave={leave}/> : page === 'profile' ? <><ProfileCard profile={profile} initials={initials} full/><ChangePassword user={user} employee/><EmployeeDocuments user={user}/><ProfileCorrectionForm user={user}/></> : <>
           {error && <div className="employee-feedback" role="alert">{error} <button className="employee-text-action" onClick={() => refresh(value => value + 1)}>Retry</button></div>}
           <div className="employee-overview-grid">
             <section className="employee-panel employee-clock">

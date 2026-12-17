@@ -43,9 +43,14 @@ export async function eventLetterPdf(letter: EventLetter, stamp?: Uint8Array) {
   content.paragraphs.forEach(paragraph => write(paragraph));
   const signatureY = Math.max(222, y + (stamp ? 24 : 12));
   if (signatureY + 10 > page.bottom) throw new EventLetterOverflow();
+  if (stamp) {
+    drawCompanyStamp(pdf, stamp,
+      { x: 121, y: signatureY - 21, size: 21 },
+      { x: 112, y: signatureY - 15, size: 39 },
+    );
+  }
   pdf.setDrawColor(color.gold).setLineWidth(.25)
     .line(page.left, signatureY, 89, signatureY).line(stamp ? 144 : 121, signatureY, page.right, signatureY);
-  if (stamp) drawCompanyStamp(pdf, stamp, 121, signatureY - 21, 21);
   pdf.setFont(font, 'bold').setFontSize(9).setTextColor(color.navy);
   pdf.text('For the Divisional Commissioner', page.left, signatureY + 5);
   pdf.text('Yours faithfully,', page.right, signatureY - 8, { align: 'right' });

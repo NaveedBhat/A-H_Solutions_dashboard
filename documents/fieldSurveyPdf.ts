@@ -1,6 +1,6 @@
 import { surveyDate, surveyRoles, surveyValidity, telecallerTenure, type SurveyLetterModule } from '../shared/fieldSurvey';
 import type { ModuleRecord } from '../shared/modules';
-import { color, drawCompanyStamp, footer, page } from './layout';
+import { color, drawCompanyStamp, footer, page, wideStampOverSignature } from './layout';
 import { drawLetterhead } from './letterhead';
 import { createDocument, documentFont, verifyDocumentText, type DocumentFonts } from './typefaces';
 
@@ -60,7 +60,11 @@ export function renderFieldSurvey(
   paragraph(introduction + (field
     ? ' for independent public opinion field survey operations in ' + field.area + '. ' + validity
     : ' for public opinion survey and review calling. Your engagement is effective from ' + start + ' until completion of the project, under a fixed monthly salary structure of ' + compensation + ', subject to the terms set forth below.'), 9.5, false, 4);
-  paragraph(field ? 'ENGAGEMENT & FIELD AUTHORIZATION PARTICULARS' : 'ENGAGEMENT & COMPENSATION PARTICULARS', 9, true, 1);
+  paragraph(field ? 'TERMS, FIELD AUTHORIZATION & PROJECT ENGAGEMENT CONDITIONS' : 'TERMS & CONDITIONS OF TELECALLING ENGAGEMENT', 9, true, 1);
+  clauses.forEach(clause => paragraph(clause));
+  y += 3;
+  paragraph(field ? 'ENGAGEMENT & FIELD AUTHORIZATION PARTICULARS' : 'ENGAGEMENT & COMPENSATION PARTICULARS', 9, true, 3);
+  const particularsTop = y;
   const rows = [
     [['Full Name', input.title], ['Contact Number', input.phone]],
     ...(field ? [
@@ -83,19 +87,27 @@ export function renderFieldSurvey(
     });
     const height = Math.max(...lines.map(cell => cell.length)) * 3.3 + 4;
     pdf.setFillColor(index % 2 === 0 ? color.wash : '#ffffff').rect(left, y, width, height, 'F');
-    pdf.setDrawColor(color.line).setLineWidth(.2).line(left, y + height, right, y + height);
+    pdf.setDrawColor(color.line).setLineWidth(.2);
+    if (index) pdf.line(left, y, right, y);
+    if (row.length === 2) pdf.line(left + cellWidth, y, left + cellWidth, y + height);
     pdf.setTextColor(color.ink);
     lines.forEach((cell, column) => pdf.text(cell, left + column * cellWidth + 4, y + 4.4, { lineHeightFactor: 1.15 }));
     y += height;
   }
-  y += 7;
-  paragraph(field ? 'TERMS, FIELD AUTHORIZATION & PROJECT ENGAGEMENT CONDITIONS' : 'TERMS & CONDITIONS OF TELECALLING ENGAGEMENT', 9, true, 1);
-  clauses.forEach(clause => paragraph(clause));
-  y += 3;
+  pdf.setDrawColor(color.line).setLineWidth(.2).rect(left, particularsTop, width, y - particularsTop);
+  y += 5;
   if (y + 43 > page.bottom) throw new FieldSurveyOverflow();
 
   paragraph('ACCEPTANCE & SIGNATURES', 9, true, 3);
   const recipientX = 113;
+  const signatureImageX = left + 1;
+  const signatureLineY = y + 20;
+  if (!draft && stamp) {
+    drawCompanyStamp(pdf, stamp,
+      { x: left + 51, y: y + 2, size: 18 },
+      signature ? wideStampOverSignature(signatureImageX, signatureLineY) : { x: left + 44, y: y + 5, size: 39 },
+    );
+  }
   pdf.setFont(font, 'bold').setFontSize(9).setTextColor(color.navy);
   pdf.text('FOR A&H SOLUTIONS', left, y);
   const signerRole = input.position === surveyRoles[0] || input.position === surveyRoles[1] ? input.position : 'Survey Team Member';
@@ -104,10 +116,9 @@ export function renderFieldSurvey(
   if (!draft && signature) {
     const { width, height } = pdf.getImageProperties(signature);
     const scale = Math.min(46 / width, 12 / height);
-    pdf.addImage(signature, 'PNG', left + 1, y + 20 - height * scale, width * scale, height * scale);
+    pdf.addImage(signature, 'PNG', signatureImageX, signatureLineY - height * scale, width * scale, height * scale);
   }
-  if (!draft && stamp) drawCompanyStamp(pdf, stamp, left + 51, y + 2, 18);
-  pdf.setDrawColor(color.navy).line(left, y + 20, left + 48, y + 20);
+  pdf.setDrawColor(color.navy).line(left, signatureLineY, left + 48, signatureLineY);
   pdf.setFont(font, 'normal').setFontSize(8).setTextColor(color.muted);
   pdf.text(['Ahmad Hassan', 'Founder & Director, A&H Solutions', 'Date: ' + issueDate], left, y + 25, { lineHeightFactor: 1.25 });
   const name = pdf.splitTextToSize('Name: ' + input.title, right - recipientX) as string[];

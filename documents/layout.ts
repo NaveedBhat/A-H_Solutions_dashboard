@@ -76,23 +76,63 @@ function retainerReferenceLines(pdf: jsPDF, reference: string) {
 export function signatureBlockHeight(pdf: jsPDF, employee?: string, reference?: string) {
   const names = employeeNameLines(pdf, reference === undefined ? employee : 'Name: ' + employee);
   const additionalLines = reference === undefined ? 0 : retainerReferenceLines(pdf, reference).length;
-  return Math.max(dateBaseline, signerBaseline + (names.length + additionalLines) * 4 + 3) + 2;
+  const recipientDate = names.length ? signerBaseline + (names.length + additionalLines) * 4 + 3 : dateBaseline;
+  return Math.max(dateBaseline, recipientDate) + 2;
 }
 
-export function drawCompanyStamp(pdf: jsPDF, stamp: Uint8Array, x: number, y: number, size: number) {
+type StampPosition = { x: number; y: number; size: number };
+
+export function wideStampOverSignature(signatureImageX: number, signatureLineY: number): StampPosition {
+  return { x: signatureImageX + 22, y: signatureLineY - 14, size: 39 };
+}
+
+const stampBlendDocuments = new WeakSet<jsPDF>();
+function useStampBlendMode(pdf: jsPDF) {
+  // Multiply keeps white paper from masking the watermark without changing the source PNG.
+  // jsPDF's public GState API only accepts opacity, so register the PDF blend resource directly.
+  const internal = pdf.internal as jsPDF['internal'] & { newObject(): number; write(value: string): void };
+  if (!stampBlendDocuments.has(pdf)) {
+    stampBlendDocuments.add(pdf);
+    pdf.addGState('stamp-resources', pdf.GState({ opacity: 1 }));
+    let resourceId: number;
+    internal.events.subscribe('putResources', () => {
+      resourceId = internal.newObject();
+      internal.write('<< /Type /ExtGState /BM /Multiply >>');
+      internal.write('endobj');
+    });
+    internal.events.subscribe('putGStateDict', () => internal.write('/AHStampMultiply ' + resourceId + ' 0 R'));
+  }
+  internal.write('/AHStampMultiply gs');
+}
+
+export function drawCompanyStamp(pdf: jsPDF, stamp: Uint8Array, standard: StampPosition, wide: StampPosition) {
   const { width, height } = pdf.getImageProperties(stamp);
+  const { x, y, size } = width >= height * 2 ? wide : standard;
   const scale = size / Math.max(width, height);
-  pdf.addImage(stamp, 'PNG', x, y, width * scale, height * scale, 'company-stamp');
+  pdf.saveGraphicsState();
+  if (width >= height * 2) useStampBlendMode(pdf);
+  pdf.addImage(stamp, 'PNG', x, y, width * scale, height * scale, 'company-stamp', 'FAST');
+  pdf.restoreGraphicsState();
 }
 
 export function signatures(pdf: jsPDF, y: number, options: { employee?: string; image?: Uint8Array; stamp?: Uint8Array; overlapStamp?: boolean; retainer?: { issueDate: string; reference: string } }) {
   const x = page.left;
   const lineY = y + 17;
   const signatureX = x + 17;
+  const signatureImageX = signatureX + 1;
   const font = documentFont(pdf);
-  const { retainer } = options;
+  const { retainer, stamp } = options;
+  const overlapStamp = options.overlapStamp && options.image;
   const names = employeeNameLines(pdf, retainer ? 'Name: ' + options.employee : options.employee);
   const recipientDetails = retainer ? [...names, ...retainerReferenceLines(pdf, retainer.reference)] : names;
+
+  // Paint the seal first so an opaque scan cannot cover the signature or its rule.
+  if (stamp) {
+    drawCompanyStamp(pdf, stamp,
+      overlapStamp ? { x: x + 44, y: y - 5, size: 23 } : { x: x + 63, y: y + 2, size: 20 },
+      options.image ? wideStampOverSignature(signatureImageX, lineY + 1) : { x: x + 49, y: y + 4, size: 39 },
+    );
+  }
 
   pdf.setFont(font, 'bold').setFontSize(9).setTextColor(color.navy);
   pdf.text('FOR A&H SOLUTIONS', x, y);
@@ -102,19 +142,17 @@ export function signatures(pdf: jsPDF, y: number, options: { employee?: string; 
   pdf.text(retainer ? 'Founder & Director, A&H Solutions' : 'Founder & Director / Authorised Signatory', x, y + 29);
   pdf.text(retainer ? 'Date: ' + retainer.issueDate : 'Date:', x, y + dateBaseline);
   pdf.setDrawColor(color.navy).setLineWidth(.25);
-  pdf.line(signatureX, lineY + 1, x + (options.stamp ? 62 : signatureColumnWidth), lineY + 1);
-  if (!retainer) pdf.line(x + 10, y + dateBaseline + 1, x + 56, y + dateBaseline + 1);
+  pdf.line(signatureX, lineY + 1, x + (stamp ? 62 : signatureColumnWidth), lineY + 1);
+  if (!retainer) {
+    const companyDateY = y + dateBaseline + 1;
+    pdf.line(x + 10, companyDateY, x + 56, companyDateY);
+  }
 
   if (options.image) {
     const { width, height } = pdf.getImageProperties(options.image);
     const scale = Math.min(44 / width, 12 / height);
     const drawnHeight = height * scale;
-    pdf.addImage(options.image, 'PNG', signatureX + 1, lineY + 1 - drawnHeight, width * scale, drawnHeight);
-  }
-
-  if (options.stamp) {
-    if (options.overlapStamp && options.image) drawCompanyStamp(pdf, options.stamp, x + 44, y - 5, 23);
-    else drawCompanyStamp(pdf, options.stamp, x + 63, y + 2, 20);
+    pdf.addImage(options.image, 'PNG', signatureImageX, lineY + 1 - drawnHeight, width * scale, drawnHeight);
   }
 
   if (!names.length) return;

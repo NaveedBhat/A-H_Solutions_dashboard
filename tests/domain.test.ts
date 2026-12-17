@@ -142,6 +142,7 @@ test('the legacy demo signature renders transparently only in the local emulator
 });
 
 import { blockIfSoon, sectionOfRequest } from '../worker/features';
+import { comingSoon } from '../shared/release';
 test('held sections are refused for every role, other addresses stay open', () => {
   const env = {} as never;
   assert.equal(sectionOfRequest('/api/offers/abc/action', 'POST'), 'offers');
@@ -150,6 +151,9 @@ test('held sections are refused for every role, other addresses stay open', () =
   assert.equal(sectionOfRequest('/api/employees', 'GET'), null);
   assert.equal(sectionOfRequest('/api/employees/DEMO-001', 'GET'), 'employees');
   assert.equal(sectionOfRequest('/api/overview', 'GET'), null);
+  for (const method of ['GET', 'POST']) {
+    assert.doesNotThrow(() => blockIfSoon(env, '/api/modules/political-survey-telecaller', method, comingSoon));
+  }
   const held = ['political-survey-telecaller', 'credentials', 'performance', 'reports',
     'leave-requests', 'profile-corrections', 'templates', 'audit'];
   for (const path of ['/api/modules/political-survey-telecaller', '/api/modules/credentials',

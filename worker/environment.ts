@@ -7,6 +7,7 @@ export interface Env {
   OFFER_ISSUANCE_ENABLED?: string;
   DOCUMENT_TEMPLATES_APPROVED?: string;
   DIRECTOR_SIGNATURE_KEY?: string;
+  COMPANY_STAMP_KEY?: string;
   /** 'true' builds PDFs on the server (needs the paid Workers plan). Otherwise staff browsers build them. */
   SERVER_PDF?: string;
   EMPLOYEE_PORTAL_ENABLED?: string;

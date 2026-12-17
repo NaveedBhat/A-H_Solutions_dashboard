@@ -13,6 +13,6 @@ import type { HoldableSection } from './features';
  * Section keys are defined in shared/features.ts. The local demo Worker opens every section.
  */
 export const comingSoon: HoldableSection[] = [
-  'political-survey-telecaller', 'credentials', 'performance',
+  'credentials', 'performance',
   'leave-requests', 'profile-corrections', 'templates', 'audit',
 ];

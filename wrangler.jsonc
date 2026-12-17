@@ -6,6 +6,7 @@
   "vars": {
     "FIREBASE_PROJECT_ID": "ahsolutions-dashboard",
     "DIRECTOR_SIGNATURE_KEY": "private/signatures/ahmad-hassan-v1.png",
+    "COMPANY_STAMP_KEY": "private/stamps/company-v2.png",
     "OFFER_ISSUANCE_ENABLED": "true",
     "DOCUMENT_TEMPLATES_APPROVED": "true"
   },

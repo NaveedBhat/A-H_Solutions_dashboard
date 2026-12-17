@@ -2,6 +2,7 @@ import { useConfirmSignOut } from './ConfirmSignOut';
 import { PortalSelect } from './PortalSelect';
 import { AdminProfileCorrections } from './ProfileCorrections';
 import { AdminLeavePage } from './AdminLeavePage';
+import { ChangePassword } from './ChangePassword';
 import { EmployeePortalSettings } from './EmployeePortalSettings';
 import { EmployeeAccess } from './EmployeeAccess';
 import type { ModuleOptions } from './ModuleForm';
@@ -217,7 +218,7 @@ function canOpenWorkspaceSection(key: string, staff: PortalSession) {
   if (staff.role === 'admin') return true;
   if (held) return false;
   if (isModule(key)) return canReadModule(key, staff.role, staff.uid);
-  return ['overview', 'employees', 'offers'].includes(key);
+  return ['overview', 'employees', 'offers', 'settings'].includes(key);
 }
 
 function currentSection() {
@@ -626,6 +627,7 @@ function Workspace({ user, staff, onSignOut }: { user: User; staff: PortalSessio
           <FieldReports key={sectionQuery} user={user} staff={staff} queue={new URLSearchParams(sectionQuery).get('states') ?? ''}/>}
         {section === 'profile-corrections' && !isSoon(section) && (staff.role === 'admin' && staff.employeePortalEnabled ? <AdminProfileCorrections user={user}/> : <p role="alert">Only administrators can review profile corrections.</p>)}
         {section === 'leave-requests' && !isSoon(section) && (staff.role === 'admin' && staff.employeePortalEnabled ? <AdminLeavePage user={user}/> : <p role="alert">Only administrators can manage leave.</p>)}
+        {section === 'settings' && <ChangePassword user={user}/>}
         {section === 'settings' && staff.role === 'admin' && <EmployeePortalSettings user={user} employeeAccessEnabled={Boolean(staff.employeePortalEnabled)}/>}
         {section === 'deployed-employees' && !isSoon(section) && staff.role === 'admin' && <Suspense fallback={<SkeletonTable columns={8}/>}><DeployedEmployees user={user}/></Suspense>}
         {isModule(section) && section !== 'reports' && !isSoon(section) && <ModuleRegister key={section + sectionQuery} templateEditingHeld={isSoon('templates')} module={section === 'government' && sectionQuery !== 'records=1' && canReadModule('agreements', staff.role) ? 'agreements' : section} governmentOnly={section === 'government' && sectionQuery !== 'records=1' && canReadModule('agreements', staff.role)} user={user} staff={staff} openNewProject={section === 'projects' && new URLSearchParams(sectionQuery).get('new') === '1'} queue={new URLSearchParams(sectionQuery).get('states') ?? ''} agreementHistory={new URLSearchParams(sectionQuery).get('view') === 'voided'}/>}

@@ -1822,15 +1822,24 @@ a.ov-kpi:focus-visible { outline-color: #f2c94f; outline-offset: -3px; }
 .delete-action:hover { background: #fdeceb; color: #8a1f18; }
 .button.delete-action { border-color: #efc4c0; }
 .button.delete-action:hover { background: #fdeceb; border-color: #e3a7a1; }
-:is(.delete-dialog, .signout-dialog, .staff-access-dialog) { inset: 0; margin: auto; width: min(27rem, calc(100vw - 24px)); padding: 1.25rem 1.3rem 1.1rem; border: 1px solid var(--line); border-radius: 12px; background: #fff; color: var(--ink); }
-:is(.delete-dialog, .signout-dialog, .staff-access-dialog)::backdrop { background: #0d2134ab; }
-:is(.delete-dialog, .signout-dialog, .staff-access-dialog) h2 { margin: 0 0 .6rem; font-size: 1.05rem; }
-:is(.delete-dialog, .signout-dialog, .staff-access-dialog) p { margin: 0 0 .6rem; font-size: .88rem; line-height: 1.5; }
+:is(.delete-dialog, .signout-dialog, .staff-access-dialog, .password-change-dialog) { inset: 0; margin: auto; width: min(27rem, calc(100vw - 24px)); padding: 1.25rem 1.3rem 1.1rem; border: 1px solid var(--line); border-radius: 12px; background: #fff; color: var(--ink); }
+:is(.delete-dialog, .signout-dialog, .staff-access-dialog, .password-change-dialog)::backdrop { background: #0d2134ab; }
+:is(.delete-dialog, .signout-dialog, .staff-access-dialog, .password-change-dialog) h2 { margin: 0 0 .6rem; font-size: 1.05rem; }
+:is(.delete-dialog, .signout-dialog, .staff-access-dialog, .password-change-dialog) p { margin: 0 0 .6rem; font-size: .88rem; line-height: 1.5; }
 .delete-dialog .delete-dialog-warning { color: #8a1f18; font-weight: 650; }
-:is(.delete-dialog-actions, .signout-dialog-actions, .staff-access-dialog-actions) { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .55rem; margin-top: 1rem; }
+:is(.delete-dialog-actions, .signout-dialog-actions, .staff-access-dialog-actions, .password-change-actions) { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .55rem; margin-top: 1rem; }
 .delete-confirm { color: #fff; background: #b3261e; border-color: transparent; }
 .delete-confirm:hover { background: #971f18; }
-@media (max-width: 480px) { :is(.delete-dialog-actions, .signout-dialog-actions, .staff-access-dialog-actions) .button { flex: 1 1 100%; } }
+@media (max-width: 480px) { :is(.delete-dialog-actions, .signout-dialog-actions, .staff-access-dialog-actions, .password-change-actions) .button { flex: 1 1 100%; } }
+
+.account-password.panel { padding: 1rem; }
+.account-password > header { margin: 0 0 .55rem; }
+.account-password > header h2 { margin: 0; font-size: .98rem; }
+.password-change-dialog fieldset { display: grid; gap: .75rem; padding: 0; margin: 0; border: 0; min-width: 0; }
+.password-change-new { display: grid; gap: .3rem; }
+.password-change-dialog form > .error { margin: .75rem 0 0; }
+.password-change-dialog small, .password-change-result { color: var(--secondary); font-size: .78rem; }
+.password-change-result { margin: .55rem 0 0; }
 
 /* Payslip and experience rows: View, Download and Delete sit on one line */
 .experience-row-actions { display: flex; flex-wrap: nowrap; align-items: center; justify-content: center; gap: .35rem; }

@@ -151,7 +151,7 @@ test('HR sees only permitted dashboard pages and can sign out on mobile', async 
   try {
     await signIn(page, 'hr', '#payslips');
     await expect(page).toHaveURL(/#overview$/);
-    const forbidden = ['payslips', 'credentials', 'staff-access', 'settings', 'audit', 'templates', 'leave-requests', 'profile-corrections', 'letterhead'];
+    const forbidden = ['payslips', 'credentials', 'staff-access', 'audit', 'templates', 'leave-requests', 'profile-corrections', 'letterhead'];
     for (const key of forbidden) {
       await page.evaluate(section => { window.location.hash = section; }, key);
       await expect(page).toHaveURL(/#overview$/);
@@ -163,6 +163,10 @@ test('HR sees only permitted dashboard pages and can sign out on mobile', async 
     for (const key of ['employees', 'offers', 'agreements', 'attendance', 'performance', 'projects', 'reports', 'experience', 'field-survey', 'political-survey-telecaller']) {
       await expect(navigation.locator(`a[href="#${key}"]`)).toBeVisible();
     }
+    await navigation.getByRole('link', { name: 'Settings', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Change password', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Office hours', exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Menu', exact: true }).click();
     await navigation.getByRole('link', { name: 'Overview', exact: true }).click();
     await expect(page.getByRole('heading', { name: /^Good (morning|afternoon|evening)/ })).toBeVisible();
     // No sign-out in the top bar or the bottom dock on a phone; it sits at the bottom of the Menu drawer, with its text.

@@ -1,4 +1,5 @@
 import type { User } from 'firebase/auth';
+import { deployedEmployeesPath, type DeployedEmployee } from '../shared/deployedEmployees';
 import { leaveStatus, type LeaveRequest } from '../shared/employeeLeave';
 import type { ProfileCorrection } from '../shared/employeePortal';
 import { businessDate, compensationSummary, documentStatus, type Employee, type Offer, type Staff } from '../shared/domain';
@@ -6,6 +7,7 @@ import { agreementParticulars, canReadModule, formatWorkedHours, governmentAgree
 import { roleNames, type StaffAccount } from '../shared/staffAccess';
 import { api } from './client';
 import { csvText, fetchAll, fileDate, saveFile } from './csv';
+import { deployedReportHeaders } from './deployedEmployeesReport';
 import { moduleStateLabels } from './moduleCatalog';
 import { buildZip } from './zip';
 
@@ -13,7 +15,7 @@ export type Cell = string | number | null | undefined;
 export type Table = { headers: string[]; rows: Cell[][] };
 
 /** Every report a person can download. One CSV per page, in a clean format; the full report is all of them in one ZIP. */
-export type ReportKey = ModuleKey | 'employees' | 'offers' | 'government-agreements' | 'leave-requests'
+export type ReportKey = ModuleKey | 'employees' | 'deployed-employees' | 'offers' | 'government-agreements' | 'leave-requests'
   | 'profile-corrections' | 'staff-access' | 'document-wording' | 'activity-log';
 
 // ---- Formatting: one style everywhere ------------------------------------------------------------------------------
@@ -59,6 +61,17 @@ export const reports: Record<ReportKey, Definition> = {
           pay.model === 'target' ? rupees(pay.incentive) : '', pay.model === 'target' ? pay.monthlyTarget : '',
           employee.phone, employee.email, employee.dateOfBirth, employee.emergencyContact];
       }),
+    }),
+  },
+  'deployed-employees': {
+    title: 'Deployed employees', file: 'Deployed-Employees',
+    allowed: (staff, held) => staff.role === 'admin' && !held.includes('deployed-employees'),
+    load: async user => ({
+      headers: [...deployedReportHeaders],
+      rows: (await fetchAll<DeployedEmployee>(user, deployedEmployeesPath)).map(record => [
+        record.name, record.phone, record.joiningDate, record.department, record.location,
+        record.compensationModel, rupees(record.salary),
+      ]),
     }),
   },
   offers: {

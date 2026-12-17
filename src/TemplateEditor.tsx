@@ -7,6 +7,7 @@ import { sampleAgreement, sampleExperience, sampleOffer } from '../documents/tem
 import { agreementRoles, jioFiberRetainerRole } from '../shared/modules';
 import { changedOnly, tagHelp, templateDocs, templateProblem, templateSections, type TemplateDoc, type TemplateOverrides, type TemplateSection, type TemplateSet } from '../documents/templates';
 import { ReportButton } from './ReportButton';
+import { DocumentPdfPreview, useNarrowPdfLayout, type PdfPreviewSource } from './ScrollablePdfPreview';
 
 type State = { id: TemplateDoc; version: number; overrides: TemplateOverrides; publishedAt?: string; publishedBy?: string; draft: TemplateOverrides | null; draftAt?: string; draftBy?: string };
 type History = { id: string; doc: TemplateDoc; version: number; publishedAt: string; publishedBy: string; note: string };
@@ -25,7 +26,8 @@ export function TemplateEditor({ user, initialDoc = 'offer' }: { user: User; ini
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [pdf, setPdf] = useState('');
+  const [pdf, setPdf] = useState<PdfPreviewSource | null>(null);
+  const narrow = useNarrowPdfLayout();
   const [role, setRole] = useState<(typeof agreementRoles)[number]>(agreementRoles[0]);
   const [publishing, setPublishing] = useState(false);
   const focused = useRef<HTMLTextAreaElement | null>(null);
@@ -35,8 +37,8 @@ export function TemplateEditor({ user, initialDoc = 'offer' }: { user: User; ini
     setData(loaded); return loaded;
   }, [user]);
   useEffect(() => { void load().catch(failure => setError((failure as Error).message)); }, [load]);
-  useEffect(() => () => { if (pdf) URL.revokeObjectURL(pdf); }, [pdf]);
-  useEffect(() => { if (data) { const state = data.states[doc]; setWork(state.draft ?? state.overrides); setDirty(false); setPdf(''); setPublishing(false); } }, [data, doc]);
+  useEffect(() => () => { if (pdf) URL.revokeObjectURL(pdf.url); }, [pdf]);
+  useEffect(() => { if (data) { const state = data.states[doc]; setWork(state.draft ?? state.overrides); setDirty(false); setPdf(null); setPublishing(false); } }, [data, doc]);
   useEffect(() => { unsavedWording.current = dirty; return () => { unsavedWording.current = false; }; }, [dirty]);
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => { if (dirty) event.preventDefault(); };
@@ -67,7 +69,10 @@ export function TemplateEditor({ user, initialDoc = 'offer' }: { user: User; ini
         : { kind: 'module' as const, record: sampleExperience };
     return buildPdf(source, true, undefined, set);
   }
-  const preview = () => run(async () => { setPdf(URL.createObjectURL(new Blob([await sampleBytes()], { type: 'application/pdf' }))); });
+  const preview = () => run(async () => {
+    const blob = new Blob([await sampleBytes()], { type: 'application/pdf' });
+    setPdf({ blob, url: URL.createObjectURL(blob) });
+  });
   const publish = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const note = String(new FormData(event.currentTarget).get('note') ?? '');
@@ -102,7 +107,7 @@ export function TemplateEditor({ user, initialDoc = 'offer' }: { user: User; ini
   const history = data.history.filter(item => item.doc === doc);
 
   return <section className="panel template-editor">
-    <header className="panel-title"><div><h2>Document wording</h2><p>Save a draft, preview the PDF, then publish the wording when it’s ready.</p></div>
+    <header className="panel-title"><div><h1>Document wording</h1><p>Save a draft, preview the PDF, then publish the wording when it’s ready.</p></div>
       <div className="actions"><ReportButton user={user} report="document-wording" label="Download history (CSV)"/>
         {doc === 'agreement' && <a className="button" href="#agreements">Back to Agreements</a>}</div></header>
     <div className="template-tabs" role="tablist">{docs.map(key => <button key={key} role="tab" aria-selected={key === doc} className={key === doc ? 'tab active' : 'tab'}
@@ -113,7 +118,7 @@ export function TemplateEditor({ user, initialDoc = 'offer' }: { user: User; ini
         {state.draft && <> <strong>Unpublished draft</strong> saved {when(state.draftAt)} by {state.draftBy}.</>}{dirty && <> <strong>You have unsaved changes.</strong></>}</p>
       {doc === 'agreement' && <div className="portal-select-field template-role"><span>Agreement role</span><PortalSelect label="Agreement role" value={role} onChange={value => {
           const chosen = agreementRoles.find(item => item === value);
-          if (chosen) { setRole(chosen); setPdf(''); focused.current = null; }
+          if (chosen) { setRole(chosen); setPdf(null); focused.current = null; }
         }}>{agreementRoles.map(item => <option key={item}>{item}</option>)}</PortalSelect></div>}
       {fixedRetainership && <p className="template-note">JioFiber Telecalling Retainership uses the wording from its reference agreement.</p>}
       {sections.length > 0 && <details className="template-tags"><summary>Tags you can use (click inside a paragraph, then choose one)</summary>
@@ -123,8 +128,9 @@ export function TemplateEditor({ user, initialDoc = 'offer' }: { user: User; ini
       {sections.map(section => {
         const items = itemsOf(section);
         const changed = JSON.stringify(items) !== JSON.stringify(section.defaults);
-        return <fieldset className="template-section" key={section.id}>
-          <legend>{section.title}{changed && <em> · edited</em>}</legend>
+        return <details className="template-section" key={section.id} open={!narrow}>
+          <summary>{section.title}{changed && <em> · edited</em>}</summary>
+          <div className="template-section-content">
           <p className="template-help">{section.help}</p>
           {items.map((item, index) => {
             const [heading, ...rest] = item.split('\n');
@@ -149,7 +155,8 @@ export function TemplateEditor({ user, initialDoc = 'offer' }: { user: User; ini
             <button type="button" className="button" onClick={() => setItems(section, [...items, section.kind === 'pairs' ? 'New heading:\nNew text.' : 'New paragraph.'])}>Add {section.kind === 'pairs' ? 'clause' : 'paragraph'}</button>
             {changed && <button type="button" className="button" onClick={() => setItems(section, section.defaults)}>Reset this section to original</button>}
           </div>
-        </fieldset>;
+          </div>
+        </details>;
       })}
 
       {problem && <p className="error" role="alert">{problem}</p>}
@@ -166,7 +173,11 @@ export function TemplateEditor({ user, initialDoc = 'offer' }: { user: User; ini
         <label>What changed (shown in the history)<input name="note" maxLength={300} placeholder="For example: notice period changed to 60 days"/></label>
         <div className="template-actions"><button className="button primary" disabled={busy}>Publish version {state.version + 1}</button><button type="button" className="button" onClick={() => setPublishing(false)}>Cancel</button></div>
       </form>}
-      {pdf && <div className="template-preview"><p>Preview with sample details. Nothing here is saved or issued.</p><iframe title="Preview of the document with your edits" src={pdf}/></div>}
+      {pdf && <div className="template-preview">
+        <header className="template-preview-header"><p>Preview with sample details. Nothing here is saved or issued.</p>
+          <a className="button" href={pdf.url} target="_blank" rel="noopener">Open PDF in new tab</a></header>
+        <DocumentPdfPreview pdf={pdf} title="Preview of the document with your edits" previewOnly={false}/>
+      </div>}
 
       <h3>History</h3>
       {history.length ? <ul className="template-history">{history.map(item => <li key={item.id}>

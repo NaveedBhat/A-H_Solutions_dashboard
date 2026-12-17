@@ -3,6 +3,7 @@ export const holdableSections = [
   ['employees', 'Employees', 'Employee directory, profiles and history'],
   ['projects', 'Projects', 'Client projects and assignments'],
   ['government', 'Government projects', 'Public programmes and milestones'],
+  ['deployed-employees', 'Deployed employees', 'Deployment records, payroll and exports'],
   ['offers', 'Offer letters', 'Drafting, approving and issuing offer letters'],
   ['agreements', 'Agreements', 'Employment and executive agreements'],
   ['payslips', 'Payslips', 'Monthly pay calculation and payroll lock'],

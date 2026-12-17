@@ -72,7 +72,7 @@ test('wording that cannot be printed is refused, and leaving with unsaved edits 
 
   const asked: string[] = [];
   page.on('dialog', dialog => { asked.push(dialog.message()); void dialog.dismiss(); });
-  await page.getByRole('link', { name: 'Employees' }).click();
+  await page.getByRole('link', { name: 'Employees', exact: true }).click();
   await expect.poll(() => asked.length).toBe(1);
   await expect(page.getByRole('heading', { name: 'Document wording' }).first()).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'Paragraph 6' }).first()).toHaveValue('Unprintable \u{1F600} wording');

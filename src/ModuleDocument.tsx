@@ -5,7 +5,7 @@ import { documentPrimaryAction, documentStatus, type OfferAction, type OfferStat
 import type { ModuleRecord } from '../shared/modules';
 import { pdfBlob } from './pdfClient';
 import { DocumentRevision, type RevisionAction } from './DocumentRevision';
-import { EmbeddedPdfPreview, ScrollablePdfPreview, type PdfPreviewSource } from './ScrollablePdfPreview';
+import { DocumentPdfPreview, type PdfPreviewSource } from './ScrollablePdfPreview';
 import { moduleCatalog, moduleStateLabels } from './moduleCatalog';
 
 export function ModuleDocument({ user, staff, record, demo = false, previewOnly = false, error = '', busy = false, onUpdate, onRevision, onEdit, onClose }: {
@@ -35,23 +35,26 @@ export function ModuleDocument({ user, staff, record, demo = false, previewOnly 
     issue: record.state === 'issuing' ? 'Retry issuance' : 'Issue document',
     'approve-and-issue': 'Approve & issue',
   };
-  return <dialog className={previewOnly ? "viewer full-pdf-viewer" : "viewer"} ref={setDialog} aria-labelledby={titleId} onCancel={event => { event.preventDefault(); onClose(); }}>
+  return <dialog className={previewOnly ? "viewer document-viewer full-pdf-viewer" : "viewer document-viewer"} ref={setDialog} aria-labelledby={titleId} onCancel={event => { event.preventDefault(); onClose(); }}>
     <header className="panel-title"><div><h2 id={titleId}>{moduleCatalog[record.module].title} · {record.title}</h2><p>{demo ? 'Sample / Draft' : (record.state === 'issued' ? documentStatus(record) : moduleStateLabels[record.state]) + ' · Version ' + (record.version ?? 1)}</p></div>
       <button className="icon-button" aria-label="Close document" onClick={onClose}><X size={19}/></button>
     </header>
     {(error || pdfError) && <p className="error" role="alert">{error || pdfError}</p>}
-    {(pdf || !pdfError) && (previewOnly ? <ScrollablePdfPreview blob={pdf?.blob}/> : <EmbeddedPdfPreview
-      src={pdf?.url} title={record.state === 'issued' ? 'Issued PDF' : 'Draft PDF preview'}/>)}
+    {(pdf || !pdfError) && <DocumentPdfPreview pdf={pdf} previewOnly={previewOnly}
+      title={record.state === 'issued' ? 'Issued PDF' : 'Draft PDF preview'}/>}
     {(record.voidReason || record.revisionReason) && <p className="detail-alert">{record.voidReason ? 'Void reason' : 'Revision reason'} · {record.voidReason ?? record.revisionReason}</p>}
-    {!previewOnly && ['issued', 'draft', 'review'].includes(record.state) && staff.role === 'admin' && onRevision && <DocumentRevision record={record} busy={busy} onSubmit={onRevision}/>}
-    {(!previewOnly || pdf) && <footer className="viewer-footer">
-      {!previewOnly && (record.state === 'draft' || (record.module === 'agreements' && record.state === 'issued')) && onEdit && <button type="button" className="button" disabled={busy} onClick={onEdit}>{record.state === 'issued' ? 'Edit agreement' : 'Edit draft'}</button>}
-      {pdf && !previewOnly && (record.module === 'field-survey' || record.module === 'political-survey-telecaller') && <a className="button" href={pdf.url} target="_blank" rel="noopener">Open to print</a>}
-      {pdf && previewOnly && <a className="button" href={pdf.url} target="_blank" rel="noopener">Open PDF in new tab</a>}
-      {pdf && <a className="button" download={`AH-${record.module}-${demo ? record.id : record.id.slice(0, 12)}.pdf`} href={pdf.url}>Download PDF</a>}
-      {!previewOnly && action && onUpdate && <button className="button primary" disabled={busy || !pdf} onClick={() => onUpdate(action)}>
-        {busy && (action === 'issue' || action === 'approve-and-issue') ? 'Issuing…' : labels[action]}
-      </button>}
-    </footer>}
+    {(!previewOnly || pdf) && <div className="viewer-bar">
+      {!previewOnly && ['issued', 'draft', 'review'].includes(record.state) && staff.role === 'admin' && onRevision &&
+        <DocumentRevision record={record} busy={busy} onSubmit={onRevision}/>}
+      <footer className="viewer-footer">
+        {!previewOnly && (record.state === 'draft' || (record.module === 'agreements' && record.state === 'issued')) && onEdit && <button type="button" className="button" disabled={busy} onClick={onEdit}>{record.state === 'issued' ? 'Edit agreement' : 'Edit draft'}</button>}
+        {pdf && !previewOnly && (record.module === 'field-survey' || record.module === 'political-survey-telecaller') && <a className="button" href={pdf.url} target="_blank" rel="noopener">Open to print</a>}
+        {pdf && previewOnly && <a className="button" href={pdf.url} target="_blank" rel="noopener">Open PDF in new tab</a>}
+        {pdf && <a className="button" download={`AH-${record.module}-${demo ? record.id : record.id.slice(0, 12)}.pdf`} href={pdf.url}>Download PDF</a>}
+        {!previewOnly && action && onUpdate && <button className="button primary" disabled={busy || !pdf} onClick={() => onUpdate(action)}>
+          {busy && (action === 'issue' || action === 'approve-and-issue') ? 'Issuing…' : labels[action]}
+        </button>}
+      </footer>
+    </div>}
   </dialog>;
 }

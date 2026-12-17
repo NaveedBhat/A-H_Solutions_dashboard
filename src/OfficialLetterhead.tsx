@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { companyStamp } from './pdfClient';
+import { ScrollablePdfPreview, type PdfPreviewSource } from './ScrollablePdfPreview';
 import { Download, Printer, RotateCcw } from 'lucide-react';
-import { eventDuration, eventLetterContent, eventLetterDefaults, letterDate, type EventLetter } from '../documents/eventLetter';
+import { eventDuration, eventLetterContent, eventLetterDefaults, type EventLetter } from '../documents/eventLetter';
 
 const fields = [
   ['recipient', 'Recipient Title', 'text', 110],
@@ -32,8 +33,9 @@ export function OfficialLetterhead({ user, canStamp }: { user: User; canStamp: b
   const stampRequest = useRef<Promise<Uint8Array> | undefined>(undefined);
   const [letter, setLetter] = useState(() => readDraft(storageKey));
   const [saved, setSaved] = useState(false);
-  const [preview, setPreview] = useState<{ letter: EventLetter; url?: string; error?: string; overflow?: boolean }>();
-  const pdfUrl = preview?.letter === letter ? preview.url : undefined;
+  const [preview, setPreview] = useState<{ letter: EventLetter; pdf?: PdfPreviewSource; error?: string; overflow?: boolean }>();
+  const pdf = preview?.letter === letter ? preview.pdf : undefined;
+  const pdfUrl = pdf?.url;
   const error = preview?.letter === letter ? preview.error : undefined;
   const content = eventLetterContent(letter);
   const duration = eventDuration(letter);
@@ -64,7 +66,7 @@ export function OfficialLetterhead({ user, canStamp }: { user: User; canStamp: b
         if (!pdf) return;
         if (!active) return;
         url = URL.createObjectURL(pdf);
-        setPreview({ letter, url });
+        setPreview({ letter, pdf: { url, blob: pdf } });
       } catch (failure) {
         if (active) setPreview({ letter, error: (failure as Error).message });
       }
@@ -88,23 +90,23 @@ export function OfficialLetterhead({ user, canStamp }: { user: User; canStamp: b
       {pdfUrl ? <a className="button" href={pdfUrl} target="_blank" rel="noopener"><Printer size={16}/> Print A4</a>
         : <button className="button" disabled><Printer size={16}/> Print A4</button>}
     </div></header>
-    <form className="panel record-form experience-form" onSubmit={event => event.preventDefault()}>
+    <form className="panel record-form experience-form official-letterhead-form" onSubmit={event => event.preventDefault()}>
       <div className="letter-form-heading"><h2>Letter Details</h2>{saved && <small>Saved on this device</small>}</div>
       <div className="event-letter-fields">
-        {fields.map(([key, label, type, maxLength]) => <label key={key} className={['recipient','office','name','event'].includes(key) ? 'event-letter-wide' : undefined}>
+        {fields.map(([key, label, type, maxLength]) => <label key={key} className={['recipient', 'office', 'name', 'event', 'venue'].includes(key) ? 'event-letter-wide' : undefined}>
           {label}<input type={type} required={key !== 'name'} value={letter[key]} maxLength={maxLength}
-            placeholder={key === 'name' ? 'e.g. Shri [Name], IAS' : key === 'venue' ? 'Venue name, street, locality, city, state and PIN code' : undefined}
+            placeholder={key === 'name' ? 'e.g. Shri A. Sharma, IAS' : key === 'venue' ? 'Venue and full address' : undefined}
             min={key === 'end' ? letter.start : undefined}
             onChange={event => setLetter({ ...letter, [key]: event.target.value })}/>
         </label>)}
         <label>Duration (Days)<input readOnly value={duration || ''}/></label>
       </div>
       <label>Additional Details (optional)<textarea rows={3} maxLength={450} value={letter.note}
-        placeholder="Add any event details the recipient should know"
+        placeholder="e.g. Expected attendance or event timings"
         onChange={event => setLetter({ ...letter, note: event.target.value })}/></label>
       <label>Subject<input value={content.subject} maxLength={220} required
         onChange={event => setLetter({ ...letter, subject: event.target.value })}/></label>
-      <label>Letter Body<textarea rows={8} maxLength={2600} required
+      <label>Letter Body<textarea className="letterhead-body-input" rows={8} maxLength={2600} required
         value={letter.body ?? content.paragraphs.join('\n\n')}
         onChange={event => setLetter({ ...letter, body: event.target.value })}/></label>
       {letter.body !== undefined && <div className="event-letter-wording-options">
@@ -117,28 +119,10 @@ export function OfficialLetterhead({ user, canStamp }: { user: User; canStamp: b
       {pdfUrl ? <a className="button primary experience-save" href={pdfUrl} download={filename}><Download size={16}/> Download Letterhead PDF</a>
         : <button className="button primary experience-save" disabled><Download size={16}/> Download Letterhead PDF</button>}
     </form>
-    <section className="event-letter-preview" aria-labelledby="event-letter-readable-title">
-      <h2 id="event-letter-readable-title">A4 Preview</h2>
-      <article className="event-letter-paper">
-        <header className="event-letter-brand"><img src="/brand/document-logo.png" alt="A&H Solutions"/>
-          <strong>Official Correspondence<small>Event Permission Request</small></strong></header>
-        <div className="event-letter-meta"><span>Ref. {letter.reference}</span><span>{letterDate(letter.date)}</span></div>
-        <p><strong>To</strong>{content.recipient.map((line, index) => <span className="event-letter-address" key={index}>{line}</span>)}</p>
-        <p><strong>Subject: {content.subject}</strong></p>
-        <p>Respected Sir / Madam,</p>
-        {content.paragraphs.map((paragraph, index) => <p key={index}>{paragraph}</p>)}
-        <div className="event-letter-signatures">
-          <div><strong>For the Divisional Commissioner</strong><small>Approval signature and official seal</small></div>
-          <div><p>Yours faithfully,</p><strong>For A&H Solutions</strong><small>Ahmad Hassan / Founder &amp; Director</small></div>
-        </div>
-        <footer>+91 9103547706 · hr@ahsolutions.in · ahsolutions.in</footer>
-      </article>
-    </section>
-    <section className="event-letter-preview" aria-labelledby="event-letter-preview-title">
+    <section className="event-letter-preview letterhead-pdf-preview" aria-labelledby="event-letter-preview-title">
       <h2 id="event-letter-preview-title">A4 PDF Preview</h2>
-      {pdfUrl ? <iframe className="event-letter-pdf" title="A4 letterhead PDF preview" src={pdfUrl}/>
+      {pdf ? <ScrollablePdfPreview blob={pdf.blob} title="A4 letterhead PDF preview"/>
         : error ? <p>PDF preview unavailable. Review the message in Letter Details.</p> : <p role="status">{valid ? 'Preparing the A4 preview…' : 'Complete the required letter details to preview the PDF.'}</p>}
-      {pdfUrl && <small>Print A4 opens this PDF in your browser’s PDF viewer.</small>}
     </section>
   </section>;
 }

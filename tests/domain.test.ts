@@ -153,6 +153,8 @@ test('held sections are refused for every role, other addresses stay open', () =
   assert.equal(sectionOfRequest('/api/overview', 'GET'), null);
   for (const method of ['GET', 'POST']) {
     assert.doesNotThrow(() => blockIfSoon(env, '/api/modules/political-survey-telecaller', method, comingSoon));
+    assert.throws(() => blockIfSoon(env, '/api/modules/deployed-employees', method, comingSoon), /coming soon/i);
+    assert.throws(() => blockIfSoon(env, '/api/modules/deployed-employees/123', method, comingSoon), /coming soon/i);
   }
   const held = ['political-survey-telecaller', 'credentials', 'performance', 'reports',
     'leave-requests', 'profile-corrections', 'templates', 'audit'];

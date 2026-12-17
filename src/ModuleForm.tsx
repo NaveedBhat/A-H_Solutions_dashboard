@@ -310,10 +310,12 @@ function AttendanceForm({ existing, options, busy, onSave, onCancel, directEdit,
       onChange={setAttendance} options={attendanceStatuses.map(status => ({ value: status, label: status }))}/>
     {!directEdit && !recorded && <label>{existing ? 'Reason for Correction' : 'Reason for manual entry'}<input name="notes" maxLength={900}
       value={reason} onChange={event => setReason(event.target.value)} required pattern={'.*\\S.*'} placeholder={existing ? 'Explain the correction' : 'Example: missed check-in'}/></label>}
-    {!recorded && <button className="button primary experience-save" disabled={busy || locked || !projectId || invalidTimes || invalidBreak}>
-      <Plus size={17}/>{directEdit ? 'Save Attendance' : existing ? 'Request Correction' : 'Log Attendance'}
-    </button>}
-    <button className="button" type="button" disabled={busy} onClick={onCancel}>Cancel</button>
+    <div className="actions attendance-form-actions">
+      {!recorded && <button className="button primary experience-save" disabled={busy || locked || !projectId || invalidTimes || invalidBreak}>
+        <Plus size={17}/>{directEdit ? 'Save Attendance' : existing ? 'Request Correction' : 'Log Attendance'}
+      </button>}
+      <button className="button" type="button" disabled={busy} onClick={onCancel}>Cancel</button>
+    </div>
   </form>;
 }
 

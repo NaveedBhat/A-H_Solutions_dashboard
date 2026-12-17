@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import type { User } from 'firebase/auth';
-import { ArrowUpRight, BriefcaseBusiness, CalendarCheck, ChartNoAxesCombined, ChevronRight, CircleCheck, ClipboardList, KeyRound, Landmark, Plus, ScrollText, FileBadge2, FileSignature, FileText, Receipt, Users, type LucideIcon } from 'lucide-react';
+import { ArrowUpRight, BriefcaseBusiness, CalendarCheck, ChartNoAxesCombined, ChevronDown, ChevronRight, CircleCheck, ClipboardList, KeyRound, Landmark, Plus, ScrollText, FileBadge2, FileSignature, FileText, Receipt, ShieldCheck, Users, type LucideIcon } from 'lucide-react';
 import { businessDate, formatMoney, type Offer, type Staff } from '../shared/domain';
 import { canReadModule, type ModuleKey, type ModuleRecord } from '../shared/modules';
 import { moduleCatalog } from './moduleCatalog';
@@ -20,13 +20,14 @@ const queueIcon: Record<string, LucideIcon> = {
   attendance: CalendarCheck, payslips: Receipt, reports: ClipboardList, performance: ChartNoAxesCombined, agreements: FileSignature, experience: FileBadge2,
 };
 const documentIcon: Record<string, LucideIcon> = { offers: FileText, agreements: FileSignature, payslips: Receipt, experience: FileBadge2 };
-const overviewGroups: { title: string; links: { key: ModuleKey | 'letterhead'; label: string; icon: LucideIcon }[] }[] = [
+const overviewGroups: { title: string; links: { key: ModuleKey | 'letterhead' | 'deployed-employees'; label: string; icon: LucideIcon }[] }[] = [
   { title: 'Operations', links: [
     { key: 'attendance', label: 'Daily attendance', icon: CalendarCheck },
     { key: 'reports', label: 'Jio Fiber & GPay reports', icon: ClipboardList },
     { key: 'performance', label: 'Performance tracking', icon: ChartNoAxesCombined },
     { key: 'projects', label: 'Projects', icon: BriefcaseBusiness },
     { key: 'government', label: 'Government projects', icon: Landmark },
+    { key: 'deployed-employees', label: 'Deployed employees', icon: Users },
     { key: 'credentials', label: 'TL / ASM credentials', icon: KeyRound },
   ] },
   { title: 'Documents & pay', links: [
@@ -34,6 +35,8 @@ const overviewGroups: { title: string; links: { key: ModuleKey | 'letterhead'; l
     { key: 'payslips', label: 'Payslips', icon: Receipt },
     { key: 'experience', label: 'Experience letters', icon: FileBadge2 },
     { key: 'letterhead', label: 'Official letterhead', icon: ScrollText },
+    { key: 'field-survey', label: 'Field Election Survey Letter', icon: FileText },
+    { key: 'political-survey-telecaller', label: 'Political Survey Telecaller', icon: FileText },
   ] },
 ];
 
@@ -102,7 +105,7 @@ export function Overview({ user, staff, soon, offersInReview, offersLoading, onV
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
 
   const quickGroups = overviewGroups.map(group => ({ title: group.title, links: group.links.filter(link => !hidden(link.key) &&
-    (link.key === 'letterhead' ? staff.role === 'admin' : canReadModule(link.key, staff.role, staff.uid))) })).filter(group => group.links.length);
+    (link.key === 'letterhead' || link.key === 'deployed-employees' ? staff.role === 'admin' : canReadModule(link.key, staff.role, staff.uid))) })).filter(group => group.links.length);
   const quick = quickGroups.length > 0 && <section className="panel ov-quick" aria-label="Quick access">
     <header className="panel-title"><h2>Quick access</h2></header>
     <div className="ov-quick-body">
@@ -188,7 +191,10 @@ export function Overview({ user, staff, soon, offersInReview, offersLoading, onV
 
     {quick}
 
-    {staff.role === 'admin' && <details className="overview-system"><summary>System administration</summary><SystemPanel user={user}/></details>}
+    {staff.role === 'admin' && <details className="overview-system">
+      <summary><ShieldCheck size={17} aria-hidden="true"/> <span>System administration</span><ChevronDown size={16} aria-hidden="true"/></summary>
+      <SystemPanel user={user}/>
+    </details>}
 
     {fullReportKeys(staff, soon).length > 0 && <section className="panel ov-report-panel" aria-labelledby="ov-report-title">
       <div className="ov-report-copy">

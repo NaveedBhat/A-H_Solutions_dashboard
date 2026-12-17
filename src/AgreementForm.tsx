@@ -118,7 +118,7 @@ export function AgreementForm({ existing, options, busy, loadEmployee, createDes
   }
 
   return <>
-    <form className="record-form agreement-form" onSubmit={submit}>
+    <form className={governmentOnly ? "record-form agreement-form government-agreement-form" : "record-form agreement-form"} onSubmit={submit}>
       <h2 ref={heading} tabIndex={-1}>{existing ? `Edit agreement · ${existing.title}` : governmentOnly ? 'New Government Projects Agreement' : 'New Employee Agreement'}</h2>
       {revising && <p className="form-hint">Saving creates a revision draft for review and approval.</p>}
       <div className="portal-select-field agreement-card"><span>Auto-fill from existing employee (optional)</span><PortalSelect label="Employee" value={employeeId} disabled={Boolean(existing) || loadingEmployee || busy} onChange={value => void autofill(value)}>

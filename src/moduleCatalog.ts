@@ -108,7 +108,7 @@ export const moduleCatalog: Record<ModuleKey, ModuleDisplay> = {
   },
   'political-survey-telecaller': {
     title: 'Political Survey Telecaller',
-    description: 'Prepare open-ended project engagement letters with a fixed monthly salary for neutral public opinion and review calling.',
+    description: 'Prepare engagement letters for survey callers on a fixed monthly salary.',
     create: 'New letter',
     fields: [amount('stipend', 'Fixed monthly salary', 0)],
     columns: [{ key: 'reference', label: 'Reference' }, { key: 'position', label: 'Role' },

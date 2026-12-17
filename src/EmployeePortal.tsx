@@ -1,6 +1,7 @@
 import { EmployeeWorkspace } from './EmployeeWorkspace';
 import { PortalLoading } from './LoadingIndicator';
 import { useEffect, useState, type FormEvent } from 'react';
+import { FirebaseError } from 'firebase/app';
 import { confirmPasswordReset, onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, verifyPasswordResetCode, type User } from 'firebase/auth';
 import { ArrowLeft, ArrowRight, ArrowUpRight, Eye, EyeOff, KeyRound, LogIn } from 'lucide-react';
 import type { EmployeePortalSession } from '../shared/employeePortal';
@@ -42,8 +43,20 @@ export default function EmployeePortal() {
         if (attempt === sequence) setProfile(result);
       } catch (failure) {
         if (attempt === sequence) {
-          setError(failure instanceof Error ? failure.message : 'Could not verify employee access.');
-          await signOut(employeeAuth!);
+          const expired = failure instanceof FirebaseError
+            && ['auth/invalid-refresh-token', 'auth/user-token-expired', 'auth/invalid-user-token'].includes(failure.code);
+          if (expired) {
+            setWorkEmail(user.email ?? '');
+            setNotice('Your session expired. Sign in again to continue.');
+          } else {
+            setError(failure instanceof FirebaseError ? 'Could not verify employee access. Sign in again to retry.'
+              : failure instanceof Error ? failure.message : 'Could not verify employee access.');
+          }
+          try {
+            await signOut(employeeAuth!);
+          } catch {
+            if (attempt === sequence) setError('Could not clear your session. Reload this page and sign in again.');
+          }
         }
       } finally {
         if (attempt === sequence) setChecking(false);

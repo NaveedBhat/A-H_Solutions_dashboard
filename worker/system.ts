@@ -38,15 +38,12 @@ export async function system(request: Request, env: Env, staff: Staff, operation
   }
   if (operation === 'audit' && request.method === 'GET') {
     const cursor = url.searchParams.get('cursor');
-    // Entries older than 30 days are deleted on a daily schedule; clearing them here too means the screen never shows them.
-    if (!cursor) await db.pruneAudit(auditCutoff()).catch(error => console.error('Activity log clean-up failed', error instanceof Error ? error.name : 'error'));
-    const page = await db.auditPage(cursor);
-    const names = new Map<string, string>();
-    await Promise.all([...new Set(page.items.map(item => item.actor))].map(async uid => {
-      names.set(uid, (await db.get<Staff>('portalStaff', uid))?.data.displayName ?? uid);
-    }));
-    return json({ items: page.items.map(item => ({ ...item, actor: names.get(item.actor) ?? item.actor })), next: page.next,
-      ...(cursor ? {} : { summary: { ...(await db.auditSummary()), keepDays } }) });
+    const cutoff = auditCutoff();
+    const [page, summary] = await Promise.all([
+      db.auditPage(cursor, undefined, cutoff),
+      cursor ? null : db.auditSummary(cutoff),
+    ]);
+    return json({ ...page, ...(summary ? { summary: { ...summary, keepDays } } : {}) });
   }
   if (operation === 'backup' && request.method === 'GET') {
     if (!url.searchParams.has('collection')) {

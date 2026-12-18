@@ -238,7 +238,6 @@ function Workspace({ user, staff, onSignOut }: { user: User; staff: PortalSessio
   const [drawer, setDrawer] = useState(false);
   const [employees, setEmployees] = useState<PageResult<Employee>>({ items: [], next: null });
   const [offers, setOffers] = useState<PageResult<Offer>>({ items: [], next: null });
-  const [review, setReview] = useState<Offer[]>([]);
   const [selected, setSelected] = useState<Offer | null>(null);
   const [offerPreviewOnly, setOfferPreviewOnly] = useState(false);
   const [archived, setArchived] = useState<ModuleRecord | null>(null);
@@ -261,7 +260,10 @@ function Workspace({ user, staff, onSignOut }: { user: User; staff: PortalSessio
   const [employeeStatus, setEmployeeStatus] = useState('');
   const [additionalEmployees, setAdditionalEmployees] = useState<{ key: string; items: Employee[]; next: string | null } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loadingRegister, setLoading] = useState(false);
+  const [loadedPath, setLoadedPath] = useState<string | null>(null);
+  const registerLoad = useRef(0);
+  const activeRegister = useRef<string | null>(null);
   const [error, setError] = useState('');
   const [pdf, setPdf] = useState<PdfPreviewSource | null>(null);
   const canRead = staff.role === 'admin' || staff.role === 'hr';
@@ -281,15 +283,20 @@ function Workspace({ user, staff, onSignOut }: { user: User; staff: PortalSessio
   if (employeeModel) employeeParams.set('model', employeeModel);
   if (employeeStatus) employeeParams.set('status', employeeStatus);
   const employeePath = employeeParams.size ? '/employees?' + employeeParams : '/employees';
-  const employeeSearch = useSearch<Employee>(user, employeePath, section === 'employees' ? query : '', section === 'employees' && employeeParams.size > 0, employeeRevision);
+  const employeeSearch = useSearch<Employee>(user, employeePath, canRead && section === 'employees' && !isSoon('employees') ? query : '', canRead && section === 'employees' && !isSoon('employees') && employeeParams.size > 0, employeeRevision);
   const employeeSearchKey = JSON.stringify([employeePath, query.trim(), employeeRevision]);
   const employeeSearchPage = additionalEmployees?.key === employeeSearchKey ? additionalEmployees : null;
   const [offerRevision, setOfferRevision] = useState(0);
   const offerParams = new URLSearchParams(sectionQuery);
   const isOfferQueue = offerParams.get('queue') === 'review';
   const voidedOffers = section === 'offers' && !isOfferQueue && ['voided', 'cleanup'].includes(offerParams.get('view') ?? '');
-  const offersPath = voidedOffers ? '/offers?view=voided' : '/offers?view=current';
-  const offerSearch = useSearch<Offer>(user, offersPath, section === 'offers' && !isOfferQueue ? query : '', false, offerRevision);
+  const offersPath = isOfferQueue ? '/offers?queue=review' : voidedOffers ? '/offers?view=voided' : '/offers?view=current';
+  const registerPath = canRead
+    ? section === 'employees' && !isSoon('employees') ? '/employees'
+      : section === 'offers' && !isSoon('offers') ? offersPath : null
+    : null;
+  const loading = Boolean(registerPath && (loadingRegister || loadedPath !== registerPath));
+  const offerSearch = useSearch<Offer>(user, offersPath, canRead && section === 'offers' && !isSoon('offers') && !isOfferQueue ? query : '', false, offerRevision);
 
   useEffect(() => {
     let accepted = window.location.hash;
@@ -313,30 +320,46 @@ function Workspace({ user, staff, onSignOut }: { user: User; staff: PortalSessio
     return () => window.removeEventListener('hashchange', update);
   }, [staff]);
 
-  // Fetch the PDF code quietly once the screen is idle, so the first preview opens without a wait.
-  useEffect(() => {
-    const timer = window.setTimeout(() => { void import('../documents/offerPdf'); void import('../documents/operationsPdf'); void import('../documents/typefaces'); }, 2500);
-    return () => window.clearTimeout(timer);
-  }, [staff.role]);
-
   const reload = useCallback(async () => {
-    if (!canRead) { setLoading(false); return; }
+    const path = activeRegister.current;
+    if (!path) return;
+    const load = ++registerLoad.current;
     setLoading(true);
-    setAdditionalEmployees(null);
     setError('');
     try {
-      // A section that is held back refuses its data; that is expected, so it simply loads as empty.
-      const none = { items: [], next: null };
-      const quiet = <T,>(task: Promise<T>, fallback: T) => task.catch(failure => { if (/coming soon/i.test((failure as Error).message)) return fallback; throw failure; });
-      const [employeeResults, offerResults, reviewResults] = await Promise.all([
-        quiet(api<PageResult<Employee>>(user, '/employees'), none as PageResult<Employee>), quiet(api<PageResult<Offer>>(user, offersPath), none as PageResult<Offer>),
-        quiet(api<PageResult<Offer>>(user, '/offers?queue=review'), none as PageResult<Offer>),
-      ]);
-      setEmployees(employeeResults); setEmployeeRevision(value => value + 1); setOffers(offerResults); setReview(reviewResults.items); setOfferRevision(value => value + 1);
-    } catch (failure) { setError((failure as Error).message); }
-    finally { setLoading(false); }
-  }, [user, canRead, offersPath]);
-  useEffect(() => { void reload(); }, [reload]);
+      if (path === '/employees') {
+        setAdditionalEmployees(null);
+        const page = await api<PageResult<Employee>>(user, path);
+        if (registerLoad.current !== load) return;
+        setEmployees(page);
+        setEmployeeRevision(value => value + 1);
+      } else {
+        const page = await api<PageResult<Offer>>(user, path);
+        if (registerLoad.current !== load) return;
+        setOffers(page);
+        setOfferRevision(value => value + 1);
+      }
+    } catch (failure) {
+      if (registerLoad.current === load) {
+        if (path === '/employees') setEmployees({ items: [], next: null });
+        else setOffers({ items: [], next: null });
+        setError((failure as Error).message);
+      }
+    } finally {
+      if (registerLoad.current === load) {
+        setLoadedPath(path);
+        setLoading(false);
+      }
+    }
+  }, [user]);
+  useEffect(() => {
+    activeRegister.current = registerPath;
+    void reload();
+    return () => {
+      activeRegister.current = null;
+      registerLoad.current++;
+    };
+  }, [registerPath, reload]);
   useEffect(() => {
     setPdf(null);
     if (!selected) return;
@@ -389,15 +412,16 @@ function Workspace({ user, staff, onSignOut }: { user: User; staff: PortalSessio
   }
   async function loadMore(kind: 'employees' | 'offers') {
     const cursor = kind === 'employees' ? employees.next : offers.next;
-    if (!cursor) return;
+    if (!cursor || loadedPath !== registerPath) return;
+    const load = registerLoad.current;
     await run(async () => {
       const path = `${kind === 'offers' ? offersPath + '&' : '/employees?'}cursor=${encodeURIComponent(cursor)}`;
       if (kind === 'employees') {
         const result = await api<PageResult<Employee>>(user, path);
-        setEmployees(previous => ({ items: [...previous.items, ...result.items], next: result.next }));
+        if (registerLoad.current === load) setEmployees(previous => ({ items: [...previous.items, ...result.items], next: result.next }));
       } else {
         const result = await api<PageResult<Offer>>(user, path);
-        setOffers(previous => ({ items: [...previous.items, ...result.items], next: result.next }));
+        if (registerLoad.current === load) setOffers(previous => ({ items: [...previous.items, ...result.items], next: result.next }));
       }
     });
   }
@@ -419,7 +443,7 @@ function Workspace({ user, staff, onSignOut }: { user: User; staff: PortalSessio
   const title = allLinks.find(([key]) => key === section)?.[1] ?? 'Overview';
   const localEmployees = employees.items.filter(employee => `${employee.name} ${employee.code} ${employee.title} ${employee.project} ${employee.manager}`.toLowerCase().includes(query.toLowerCase()));
   const initialTemplateDoc = new URLSearchParams(sectionQuery).get('doc') === 'agreement' ? 'agreement' : 'offer';
-  const localOffers = (isOfferQueue ? review : offers.items).filter(offer =>
+  const localOffers = (loadedPath === offersPath ? offers.items : []).filter(offer =>
     Boolean(offer.voidedAt) === voidedOffers &&
     `${offer.employee.name} ${offer.employee.code} ${offerStatus[offer.state]}`.toLowerCase().includes(query.toLowerCase()));
   const filteredEmployees = employeeSearch
@@ -469,8 +493,10 @@ function Workspace({ user, staff, onSignOut }: { user: User; staff: PortalSessio
       <main id="main-content" className="content">
         {(staff.role !== 'admin' || (section !== 'staff-access' && (!staff.employeePortalEnabled || !['leave-requests', 'profile-corrections'].includes(section)))) && section !== 'attendance' && section !== 'overview' && section !== 'projects' && section !== 'employees' && section !== 'deployed-employees' && section !== 'offers' && section !== 'agreements' && section !== 'experience' && section !== 'letterhead' && section !== 'field-survey' && section !== 'political-survey-telecaller' && section !== 'payslips' && section !== 'performance' && !(section === 'credentials' && !isSoon(section)) && !((section === 'templates' || section === 'audit') && !isSoon(section) && staff.role === 'admin') && !(section === 'reports' && !isSoon(section)) && (section !== 'government' || sectionQuery === 'records=1') && <div className="page-head"><div><p className="eyebrow">HR &amp; Operations</p><h1>{title}</h1></div>
         </div>}
-        {error && <div className="error" role="alert">{error} <button onClick={() => void reload()}>Refresh records</button></div>}
-        {section === 'overview' && <Overview user={user} staff={staff} soon={held} offersInReview={review} offersLoading={loading && canRead} onNavigate={hash => { window.location.hash = hash; }}
+        {error && <div className="error" role="alert">{error} {registerPath
+          ? <button onClick={() => void reload()}>Refresh records</button>
+          : <button onClick={() => setError('')}>Dismiss</button>}</div>}
+        {section === 'overview' && <Overview user={user} staff={staff} soon={held} onNavigate={hash => { window.location.hash = hash; }}
           onView={record => void run(async () => {
             if (record.module === 'offers') setSelected(await api<Offer>(user, '/offers/' + record.id + '/record'));
             else setArchived(await api<ModuleRecord>(user, '/modules/' + record.module + '/' + record.id + '/record'));
@@ -494,7 +520,7 @@ function Workspace({ user, staff, onSignOut }: { user: User; staff: PortalSessio
             const saved = await api<Employee>(user, '/employees', { ...fields, offerLetterDate: issueDate });
             setCreateEmployee(false); setOnboardingProjectId(''); setProfile(saved);
             if (openOffer && saved.status === 'Active') window.location.hash = '#offers';
-            await reload();
+            else await reload();
           }}/>}
           {profile && editEmployee && <EmployeeForm key={profile.id} employee={profile} onCancel={() => setEditEmployee(false)} onSave={async fields => {
             const saved = await api<Employee>(user, '/employees/' + profile.id, { ...fields, revision: profile.revision ?? null });
@@ -573,7 +599,7 @@ function Workspace({ user, staff, onSignOut }: { user: User; staff: PortalSessio
             <div className="actions"><button className="button primary" disabled={busy}>Save &amp; preview</button><button type="button" className="button" onClick={() => { setCreateOffer(false); setOfferEmployee(null); }}>Cancel</button></div>
           </form>}
           <section aria-label="Offer letter register">
-            {loading && !offers.items.length ? <SkeletonTable columns={4}/> : filteredOffers.length > 0 && <div className="offer-card-grid">
+            {loading && !filteredOffers.length ? <SkeletonTable columns={4}/> : filteredOffers.length > 0 && <div className="offer-card-grid">
               {filteredOffers.map(offer => {
                 const { employee } = offer;
                 const compensation = employee.compensation;

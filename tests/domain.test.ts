@@ -221,7 +221,7 @@ import type { Env } from '../worker/environment';
 /** A small stand-in for Cloudflare D1 that runs the real migration SQL, so the clean-up can be tried on real rows. */
 function stand_in(beforeBatch?: () => Promise<void>) {
   const sqlite = new DatabaseSync(':memory:');
-  for (const file of ['0001_init.sql', '0002_audit_log.sql']) sqlite.exec(readFileSync(new URL('../migrations/' + file, import.meta.url), 'utf8'));
+  for (const file of ['0001_init.sql', '0002_audit_log.sql', '0003_open_attendance_index.sql']) sqlite.exec(readFileSync(new URL('../migrations/' + file, import.meta.url), 'utf8'));
   const prepare = (sql: string) => {
     const statement = sqlite.prepare(sql);
     const make = (values: unknown[]) => ({
@@ -256,12 +256,53 @@ test('Activity log entries older than 30 days are deleted from the database, new
   assert.equal(keepDays, 30);
   assert.equal(auditCutoff(now), ago(30));
   const db = database(env);
+  const cutoff = auditCutoff(now);
+  assert.equal((await db.auditPage(null, undefined, cutoff)).items.length, 3);
+  assert.equal((await db.auditSummary(cutoff)).total, 3);
+  assert.equal((await db.auditSummary()).total, 6);
   assert.equal(await db.pruneAudit(auditCutoff(now)), 3);
   const left = sqlite.prepare('SELECT record_id FROM audit_log ORDER BY id').all().map(row => row.record_id);
   assert.deepEqual(left, ['rec-29', 'rec-1', 'rec-0']);
   assert.equal(await db.pruneAudit(auditCutoff(now)), 0);
   assert.equal((await db.auditPage()).items.length, 3);
   assert.deepEqual((await db.auditSummary()).total, 3);
+});
+
+test('Overview counts earlier open shifts and scopes them by project without scanning attendance history', async () => {
+  const { sqlite, env } = stand_in();
+  const db = database(env);
+  const today = '2026-12-17';
+  const records = [
+    { id: 'open', projectId: 'project-a', date: '2026-12-16', open: true },
+    { id: 'closed', projectId: 'project-a', date: today, open: false },
+    { id: 'other', projectId: 'project-b', date: today, open: true },
+  ];
+  await db.commit(records.map(({ id, projectId, date, open }) => ({
+    collection: 'portal_attendance', id,
+    data: { id, title: id, projectId, attendanceClockOpen: open, input: { date, attendance: 'Present', checkIn: '09:00' } },
+  })));
+  const counts = await db.todayOperations(today, ['project-a'], undefined, true, false);
+  assert.equal(counts.checkedIn, 1);
+  assert.equal(counts.openShifts, 1);
+  assert.equal(counts.people[0]?.name, 'open');
+  assert.equal(counts.people[0]?.date, '2026-12-16');
+  const plan = sqlite.prepare(`EXPLAIN QUERY PLAN SELECT COUNT(*) FROM records
+    WHERE collection = 'portal_attendance' AND json_extract(snapshot, '$.attendanceClockOpen') = 1`).all();
+  assert(plan.some(row => String(row.detail).includes('records_open_attendance')));
+});
+
+test('recent documents apply the limit after excluding voided and superseded copies', async () => {
+  const { env } = stand_in();
+  const db = database(env);
+  const older = '2026-12-14T00:00:00Z';
+  const newer = '2026-12-15T00:00:00Z';
+  await db.commit([
+    { collection: 'portalOffers', id: 'voided', data: { id: 'voided', state: 'issued', issuedAt: newer, voidedAt: newer, employee: { name: 'Voided' } } },
+    { collection: 'portalOffers', id: 'superseded', data: { id: 'superseded', state: 'issued', issuedAt: newer, supersededAt: newer, employee: { name: 'Superseded' } } },
+    { collection: 'portalOffers', id: 'visible', data: { id: 'visible', state: 'issued', issuedAt: older, voidedAt: '', supersededAt: '', employee: { name: 'Amina Dar' } } },
+  ]);
+  const documents = await db.recentIssued(['portalOffers'], 1);
+  assert.deepEqual(documents.map(record => ({ ...record })), [{ id: 'visible', module: 'offers', title: 'Amina Dar', issuedAt: older }]);
 });
 
 const admin = { uid: 'admin', displayName: 'Admin', role: 'admin' as const, active: true, projectIds: [] };

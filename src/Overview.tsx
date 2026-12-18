@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { ReactNode } from 'react';
 import type { User } from 'firebase/auth';
 import { ArrowUpRight, BriefcaseBusiness, CalendarCheck, ChartNoAxesCombined, ChevronDown, ChevronRight, CircleCheck, ClipboardList, KeyRound, Landmark, Plus, ScrollText, FileBadge2, FileSignature, FileText, Receipt, ShieldCheck, Users, type LucideIcon } from 'lucide-react';
-import { businessDate, formatMoney, type Offer, type Staff } from '../shared/domain';
+import { businessDate, formatMoney, type Staff } from '../shared/domain';
 import { canReadModule, type ModuleKey, type ModuleRecord } from '../shared/modules';
 import { moduleCatalog } from './moduleCatalog';
 import { TodayOperations } from './TodayOperations';
@@ -81,8 +81,8 @@ function PayrollSnapshot({ user }: { user: User }) {
 }
 
 /** The landing screen: who you are, what needs doing, and what was done lately. Every block loads on its own, side by side. */
-export function Overview({ user, staff, soon, offersInReview, offersLoading, onView, onNavigate }: {
-  user: User; staff: Staff; soon: readonly string[]; offersInReview: Offer[]; offersLoading: boolean; onView: (record: RecentDocument) => void; onNavigate: (hash: string) => void;
+export function Overview({ user, staff, soon, onView, onNavigate }: {
+  user: User; staff: Staff; soon: readonly string[]; onView: (record: RecentDocument) => void; onNavigate: (hash: string) => void;
 }) {
   const people = staff.role === 'admin' || staff.role === 'hr';
   const hidden = (key: string) => soon.includes(key);
@@ -91,15 +91,13 @@ export function Overview({ user, staff, soon, offersInReview, offersLoading, onV
   const recent = useLoad<RecentDocument[]>(user, '/recent-documents');
   const [showAllRecent, setShowAllRecent] = useState(false);
   const showPayroll = !hidden('payslips') && canReadModule('payslips', staff.role, staff.uid);
-  const offerQueue = people && !hidden('offers') ? offersInReview.length : 0;
-  const workload = [
-    ...(offerQueue ? [{ module: 'offers', title: 'Offer letters', count: offerQueue, href: '#offers?queue=review' }] : []),
-    ...(queues.data ?? []).filter(queue => queue.count > 0).map(queue => ({
-      ...queue, href: '#' + queue.module + '?states=' + encodeURIComponent(queue.states.join(',')),
-    })),
-  ].sort((a, b) => b.count - a.count);
+  const [systemOpened, setSystemOpened] = useState(false);
+  const workload = (queues.data ?? []).filter(queue => queue.count > 0).map(queue => ({
+    ...queue,
+    href: queue.module === 'offers' ? '#offers?queue=review' : '#' + queue.module + '?states=' + encodeURIComponent(queue.states.join(',')),
+  })).sort((a, b) => b.count - a.count);
   const waiting = queues.data ? workload.reduce((sum, queue) => sum + queue.count, 0) : undefined;
-  const ready = !offersLoading && waiting !== undefined;
+  const ready = waiting !== undefined;
 
   const hour = Number(new Intl.DateTimeFormat('en-GB', { hour: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Kolkata' }).format(new Date()));
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
@@ -191,9 +189,9 @@ export function Overview({ user, staff, soon, offersInReview, offersLoading, onV
 
     {quick}
 
-    {staff.role === 'admin' && <details className="overview-system">
+    {staff.role === 'admin' && <details className="overview-system" onToggle={event => { if (event.currentTarget.open) setSystemOpened(true); }}>
       <summary><ShieldCheck size={17} aria-hidden="true"/> <span>System administration</span><ChevronDown size={16} aria-hidden="true"/></summary>
-      <SystemPanel user={user}/>
+      {systemOpened && <SystemPanel user={user}/>}
     </details>}
 
     {fullReportKeys(staff, soon).length > 0 && <section className="panel ov-report-panel" aria-labelledby="ov-report-title">

@@ -185,6 +185,33 @@ test('HR sees only permitted dashboard pages and can sign out on mobile', async 
   } finally { await page.close(); }
 });
 
+test('dashboard loads only the active register and opens system data on demand', async ({ page }) => {
+  const paths: string[] = [];
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (url.pathname.startsWith('/api/')) paths.push(url.pathname + url.search);
+  });
+  await signIn(page, 'admin', '#overview');
+  await expect(page.getByRole('heading', { name: 'Needs attention' })).toBeVisible();
+  await expect(page.getByText('Refreshes every 30s')).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  expect(paths.filter(path => /^\/api\/(employees|offers)(\?|$)/.test(path))).toEqual([]);
+  expect(paths).not.toContain('/api/system/status');
+
+  await page.getByText('System administration', { exact: true }).click();
+  await expect.poll(() => paths.filter(path => path === '/api/system/status').length).toBe(1);
+  paths.length = 0;
+  await page.goto('/#settings');
+  await expect(page.getByRole('button', { name: 'Save break defaults' })).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  expect(paths.filter(path => /^\/api\/(employees|offers)(\?|$)/.test(path))).toEqual([]);
+
+  paths.length = 0;
+  await page.goto('/#offers?queue=review');
+  await expect.poll(() => paths.filter(path => path.startsWith('/api/offers'))).toEqual(['/api/offers?queue=review']);
+  expect(paths).not.toContain('/api/employees');
+});
+
 test('administrator can navigate the main registers on a narrow screen', async ({ browser }) => {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   try {

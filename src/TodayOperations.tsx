@@ -3,6 +3,8 @@ import type { User } from 'firebase/auth';
 import { ArrowUpRight, CalendarCheck, Clock3, MapPin, Wifi } from 'lucide-react';
 import { api } from './client';
 
+const refreshInterval = 30_000;
+
 type Operations = {
   date: string; attendance: boolean; reports: boolean;
   checkedIn: number; openShifts: number; activations: number; visits: number;
@@ -14,20 +16,33 @@ export function TodayOperations({ user }: { user: User }) {
   useEffect(() => {
     let active = true;
     let loading = false;
+    let nextRefresh = 0;
+    let timer: number | undefined;
     async function refresh() {
-      if (loading) return;
+      window.clearTimeout(timer);
+      if (!active || document.hidden || loading) return;
+      const now = performance.now();
+      if (now < nextRefresh) {
+        timer = window.setTimeout(refresh, nextRefresh - now);
+        return;
+      }
       loading = true;
+      nextRefresh = now + refreshInterval;
       try {
         const data = await api<Operations>(user, '/today-operations');
         if (active) setState({ data });
       } catch {
         if (active) setState(previous => ({ ...previous, error: 'Could not refresh operations counts.' }));
-      } finally { loading = false; }
+      } finally {
+        loading = false;
+        if (active && !document.hidden) {
+          timer = window.setTimeout(refresh, Math.max(0, nextRefresh - performance.now()));
+        }
+      }
     }
     void refresh();
-    const interval = window.setInterval(() => { if (!document.hidden) void refresh(); }, 30_000);
-    window.addEventListener('focus', refresh);
-    return () => { active = false; window.clearInterval(interval); window.removeEventListener('focus', refresh); };
+    document.addEventListener('visibilitychange', refresh);
+    return () => { active = false; window.clearTimeout(timer); document.removeEventListener('visibilitychange', refresh); };
   }, [user]);
 
   const { data, error } = state;

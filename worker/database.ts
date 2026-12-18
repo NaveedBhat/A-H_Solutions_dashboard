@@ -245,8 +245,10 @@ export function database(env: Env) {
     const open = "json_extract(snapshot, '$.attendanceClockOpen') = 1";
     const [attendanceCounts, people, reportCounts] = await Promise.all([
       attendance ? run<{ checkedIn: number; openShifts: number }>(
-        `SELECT COUNT(CASE WHEN ${checkedIn} THEN 1 END) AS checkedIn, COUNT(CASE WHEN ${open} THEN 1 END) AS openShifts
-         FROM records WHERE collection = 'portal_attendance' AND (record_date = ? OR ${open})${scope}`, date, date, ...scopeValues) : [],
+        `SELECT
+         (SELECT COUNT(*) FROM records WHERE collection = 'portal_attendance' AND ${checkedIn}${scope}) AS checkedIn,
+         (SELECT COUNT(*) FROM records WHERE collection = 'portal_attendance' AND ${open}${scope}) AS openShifts`,
+        date, ...scopeValues, ...scopeValues) : [],
       attendance ? run<{ name: string; time: string; date: string; project: string }>(
         `SELECT json_extract(snapshot, '$.title') AS name, json_extract(snapshot, '$.input.checkIn') AS time,
          record_date AS date, json_extract(snapshot, '$.projectTitle') AS project
@@ -265,9 +267,11 @@ export function database(env: Env) {
   }
 
   async function issuedSince(collections: string[], since: string) {
-    const rows = await Promise.all(collections.map(collection =>
-      run<{ total: number }>("SELECT COUNT(*) AS total FROM records WHERE collection = ? AND workflow_state = 'issued' AND sort_at >= ?", collection, since)));
-    return rows.reduce((sum, [row]) => sum + Number(row?.total ?? 0), 0);
+    if (!collections.length) return 0;
+    const [row] = await run<{ total: number }>(
+      `SELECT COUNT(*) AS total FROM records WHERE collection IN (${marks(collections.length)}) AND workflow_state = 'issued' AND sort_at >= ?`,
+      ...collections, since);
+    return Number(row?.total ?? 0);
   }
 
   async function countByState(collection: string, states: string[]) {
@@ -275,11 +279,18 @@ export function database(env: Env) {
     return Number(row?.total ?? 0);
   }
 
-  /** The newest issued documents of the given collections, read straight from the index. */
-  async function recentIssued<T>(collections: string[], limit: number) {
-    const rows = await Promise.all(collections.map(collection =>
-      run<Row>("SELECT snapshot, rev FROM records WHERE collection = ? AND workflow_state = 'issued' ORDER BY sort_at DESC, id DESC LIMIT ?", collection, limit)));
-    return rows.flat().map(row => parse<T>(row));
+  /** Read just the visible rows and fields needed for a recent-document entry. */
+  async function recentIssued(collections: string[], limit: number) {
+    const rows = await Promise.all(collections.map(collection => run<{
+      id: string; module: 'offers' | ModuleRecord['module']; title: string; issuedAt: string | null;
+    }>(`SELECT id, COALESCE(json_extract(snapshot, '$.module'), 'offers') AS module,
+        COALESCE(json_extract(snapshot, '$.title'), json_extract(snapshot, '$.employee.name')) AS title,
+        json_extract(snapshot, '$.issuedAt') AS issuedAt
+      FROM records WHERE collection = ? AND workflow_state = 'issued'
+        AND COALESCE(json_extract(snapshot, '$.voidedAt'), '') = ''
+        AND COALESCE(json_extract(snapshot, '$.supersededAt'), '') = ''
+      ORDER BY sort_at DESC, id DESC LIMIT ?`, collection, limit)));
+    return rows.flat().sort((a, b) => (b.issuedAt ?? '').localeCompare(a.issuedAt ?? '')).slice(0, limit);
   }
 
   async function issuedDocuments(employeeId: string) {
@@ -391,16 +402,23 @@ export function database(env: Env) {
   const auditItem = (row: AuditRow) => ({ id: String(row.id), actor: row.actor, action: row.action, recordId: row.record_id, at: row.at, ...(row.detail ? { detail: row.detail } : {}) });
 
   /** The Activity log, newest first, 50 at a time. The cursor is the row number of the last entry seen. */
-  async function auditPage(cursor: string | null = null, size = PAGE) {
+  async function auditPage(cursor: string | null = null, size = PAGE, since?: string) {
     const before = /^\d+$/.test(cursor ?? '') ? Number(cursor) : null;
-    const rows = await run<AuditRow>(`SELECT id, at, actor, action, record_id, detail FROM audit_log${before === null ? '' : ' WHERE id < ?'} ORDER BY id DESC LIMIT ?`,
-      ...(before === null ? [] : [before]), size + 1);
+    const where = [before === null ? '' : 'entry.id < ?', since ? 'entry.at >= ?' : ''].filter(Boolean);
+    const rows = await run<AuditRow>(`
+      SELECT entry.id, entry.at, COALESCE(json_extract(staff.snapshot, '$.displayName'), entry.actor) AS actor,
+        entry.action, entry.record_id, entry.detail
+      FROM audit_log AS entry LEFT JOIN records AS staff
+        ON staff.collection = 'portalStaff' AND staff.id = entry.actor
+      ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+      ORDER BY entry.id DESC LIMIT ?`, ...(before === null ? [] : [before]), ...(since ? [since] : []), size + 1);
     const page = rows.slice(0, size);
     return { items: page.map(auditItem), next: rows.length > size && page.length ? String(page.at(-1)!.id) : null };
   }
 
-  async function auditSummary() {
-    const [row] = await run<{ total: number; oldest: string | null }>('SELECT COUNT(*) AS total, MIN(at) AS oldest FROM audit_log');
+  async function auditSummary(since?: string) {
+    const [row] = await run<{ total: number; oldest: string | null }>(
+      'SELECT COUNT(*) AS total, MIN(at) AS oldest FROM audit_log' + (since ? ' WHERE at >= ?' : ''), ...(since ? [since] : []));
     return { total: Number(row?.total ?? 0), oldest: row?.oldest ?? null };
   }
 

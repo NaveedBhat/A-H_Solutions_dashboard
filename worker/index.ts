@@ -81,9 +81,15 @@ async function api(request: Request, env: Env) {
     const db = database(env);
     const held = heldSections(env);
     const visible = staff.role === 'field' ? [] : queues.filter(queue => canReadModule(queue.module, staff.role) && !held.includes(queue.module));
-    return json(await Promise.all(visible.map(async queue => ({
-      module: queue.module, title: queue.title, states: queue.states, count: await db.countByState('portal_' + queue.module, queue.states),
-    }))));
+    const [offerCount, ...counts] = await Promise.all([
+      (staff.role === 'admin' || staff.role === 'hr') && !held.includes('offers')
+        ? db.countByState(offersCollection, offerReviewStates) : null,
+      ...visible.map(queue => db.countByState('portal_' + queue.module, queue.states)),
+    ]);
+    return json([
+      ...(offerCount === null ? [] : [{ module: 'offers', title: 'Offer letters', states: offerReviewStates, count: offerCount }]),
+      ...visible.map((queue, index) => ({ ...queue, count: counts[index] })),
+    ]);
   }
 
   if (url.pathname === '/api/today-operations' && request.method === 'GET') {
@@ -124,11 +130,7 @@ async function api(request: Request, env: Env) {
       ...(['admin', 'hr'].includes(staff.role) && !held.includes('offers') ? [offersCollection] : []),
       ...documentModules.filter(key => canReadModule(key, staff.role) && !held.includes(key)).map(key => 'portal_' + key),
     ];
-    const batches = [await db.recentIssued<Offer | ModuleRecord>(collections, 20)];
-    return json(batches.flat().filter(record => !record.voidedAt && !record.supersededAt)
-      .sort((a, b) => (b.issuedAt ?? '').localeCompare(a.issuedAt ?? '')).slice(0, 8)
-      .map(record => ({ id: record.id, module: 'module' in record ? record.module : 'offers',
-        title: 'module' in record ? record.title : record.employee.name, issuedAt: record.issuedAt })));
+    return json(await db.recentIssued(collections, 8));
   }
   if (url.pathname === '/api/delete') return deleteApi(request, env, staff);
   if (url.pathname === '/api/export-log' && request.method === 'POST') {

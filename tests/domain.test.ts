@@ -213,6 +213,9 @@ test('the Activity log skips routine work and names what changed', () => {
 });
 
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { buildBackupZip } from '../src/backupDownload';
+import { system } from '../worker/system';
 import { DatabaseSync } from 'node:sqlite';
 import { database } from '../worker/database';
 import { deleteApi } from '../worker/deletion';
@@ -306,6 +309,83 @@ test('recent documents apply the limit after excluding voided and superseded cop
 });
 
 const admin = { uid: 'admin', displayName: 'Admin', role: 'admin' as const, active: true, projectIds: [] };
+
+test('the admin backup reads one snapshot and preserves original PDFs, mirror copies and missing-file reports', async () => {
+  const { env, sqlite } = stand_in();
+  const bytes = new TextEncoder().encode('%PDF-1.7\nOriginal issued bytes');
+  const checksum = createHash('sha256').update(bytes).digest('hex');
+  const good = { arrayBuffer: async () => bytes.buffer, customMetadata: { sha256: checksum } };
+  const bad = { arrayBuffer: async () => new TextEncoder().encode('%PDF-1.7\nChanged bytes').buffer,
+    customMetadata: { sha256: checksum } };
+  const reads: string[] = [];
+  const bucket = (name: string, files: Record<string, typeof good>) => ({
+    list: async () => ({ truncated: false, objects: Object.keys(files).map(key => ({ key })) }),
+    get: async (key: string) => { reads.push(name + ':' + key); return files[key] ?? null; },
+  }) as unknown as R2Bucket;
+  env.DOCUMENTS = bucket('primary', { 'offers/one.pdf': good, 'archive/retained.pdf': good, 'offers/mirror.pdf': bad });
+  env.BACKUPS = bucket('mirror', { 'offers/one.pdf': good, 'offers/mirror.pdf': good });
+  await database(env).commit([
+    ...['one', 'mirror', 'missing'].map(id => ({
+      collection: 'portalOffers', id, data: { id, state: 'issued', objectKey: 'offers/' + id + '.pdf', checksum },
+    })),
+    { collection: 'portal_agreements', id: 'reference', data: { state: 'issued', localReference: true } },
+    { collection: 'portalEmployees', id: 'EMP-1', data: { name: '=1+1', compensation: { base: 123 } } },
+  ]);
+  const statements: string[] = [];
+  const prepare = env.DB.prepare.bind(env.DB);
+  env.DB.prepare = (sql: string) => { statements.push(sql); return prepare(sql); };
+  const request = new Request('https://portal.test/api/system/backup?format=bundle');
+  const response = await system(request, env, admin, 'backup');
+  const { archive, summary } = await buildBackupZip(await response.blob());
+  assert.equal(archive.type, 'application/zip');
+  assert.deepEqual(summary, { records: 5, pdfsIncluded: 3, issues: 1 });
+  assert.equal(statements.length, 1);
+  assert.match(statements[0], /WITH backup AS/);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM audit_log').get()?.count, 0);
+
+  const zip = Buffer.from(await archive.arrayBuffer());
+  const files = storedZipFiles(zip);
+  const snapshot = JSON.parse(files.get('backup.json')!.toString());
+  assert.equal(snapshot.format, 2);
+  assert.equal(snapshot.collections.portalEmployees[0].data.compensation.base, 123);
+  const manifest = JSON.parse(files.get('manifest.json')!.toString());
+  const byKey = Object.fromEntries(manifest.pdfs.map((item: { objectKey: string }) => [item.objectKey, item]));
+  assert.equal(byKey['offers/one.pdf'].source, 'primary');
+  assert.equal(byKey['offers/mirror.pdf'].source, 'mirror');
+  assert.equal(byKey['offers/missing.pdf'].status, 'missing');
+  assert.equal(byKey['archive/retained.pdf'].records.length, 0);
+  assert.equal(byKey.null.status, 'reference only');
+  for (const key of ['offers/one.pdf', 'offers/mirror.pdf', 'archive/retained.pdf']) {
+    assert.deepEqual(files.get(byKey[key].file), Buffer.from(bytes));
+  }
+  assert(!reads.includes('mirror:offers/one.pdf'));
+
+  const workbook = storedZipFiles(files.get('backup.xlsx')!);
+  const employeeSheet = [...workbook.values()].map(part => part.toString()).find(part => part.includes('compensation/base'))!;
+  assert.match(employeeSheet, /t="inlineStr"[^>]*><is><t[^>]*>=1\+1<\/t>/);
+  assert.match(employeeSheet, /<v>123<\/v>/);
+  assert.doesNotMatch(employeeSheet, /<f>/);
+});
+
+function storedZipFiles(archive: Buffer) {
+  const end = archive.length - 22;
+  assert.equal(archive.readUInt32LE(end), 0x06054b50);
+  const count = archive.readUInt16LE(end + 10);
+  let entry = archive.readUInt32LE(end + 16);
+  const results = new Map<string, Buffer>();
+  for (let index = 0; index < count; index++) {
+    assert.equal(archive.readUInt32LE(entry), 0x02014b50);
+    const nameLength = archive.readUInt16LE(entry + 28);
+    const local = archive.readUInt32LE(entry + 42);
+    const size = archive.readUInt32LE(entry + 24);
+    const name = archive.toString('utf8', entry + 46, entry + 46 + nameLength);
+    const dataStart = local + 30 + archive.readUInt16LE(local + 26) + archive.readUInt16LE(local + 28);
+    results.set(name, archive.subarray(dataStart, dataStart + size));
+    entry += 46 + nameLength + archive.readUInt16LE(entry + 30) + archive.readUInt16LE(entry + 32);
+  }
+  return results;
+}
+
 const removeRecord = (env: Env, type: string, id: string, discardDraft?: true) => deleteApi(new Request('https://portal.test/api/delete', {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type, id, discardDraft }),
 }), env, admin);

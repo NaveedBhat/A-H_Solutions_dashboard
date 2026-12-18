@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { issuedCollections } from '../shared/system';
-import { api } from './client';
+import { api, request } from './client';
+import { buildBackupZip } from './backupDownload';
+import { fileDate, saveFile } from './csv';
 import { shortDate } from './ui';
 
 type Usage = { collections: { collection: string; total: number }[]; records: number; at: string };
@@ -53,17 +55,21 @@ export function SystemPanel({ user }: { user: User }) {
   });
 
   const backup = () => run(async () => {
-    setStatus('Preparing a consistent database backup…');
-    const snapshot = await api<{ collections: Record<string, object[]> }>(user, '/system/backup');
-    const json = JSON.stringify(snapshot);
-    const compressed = typeof CompressionStream === 'undefined' ? null
-      : await new Response(new Blob([json]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
-    const url = URL.createObjectURL(compressed ?? new Blob([json], { type: 'application/json' }));
-    const link = document.createElement('a');
-    link.href = url; link.download = `ah-dashboard-backup-${new Date().toISOString().slice(0, 10)}.json${compressed ? '.gz' : ''}`; link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 4000);
-    setLast(await api<{ at: string; by: string }>(user, '/system/backup-done', {}));
-    setStatus(`Backup downloaded: ${Object.values(snapshot.collections).reduce((sum, rows) => sum + rows.length, 0)} records. It contains personal and payroll data, so store it securely.`);
+    setStatus('Preparing the backup ZIP. This can take a moment while the archived PDFs are checked…');
+    const response = await request(user, '/system/backup?format=bundle');
+    const { archive, summary } = await buildBackupZip(await response.blob());
+    saveFile(`ah-dashboard-backup-${fileDate()}.zip`, archive);
+    const saved = `Backup downloaded with ${summary.records} records and ${summary.pdfsIncluded} PDFs.`;
+    if (summary.issues) {
+      setStatus(`${saved} ${summary.issues} PDF ${summary.issues === 1 ? 'issue needs' : 'issues need'} attention. See manifest.json.`);
+      return;
+    }
+    try {
+      setLast(await api<{ at: string; by: string }>(user, '/system/backup-done', {}));
+      setStatus(`${saved} It contains personal and payroll data, so store it securely.`);
+    } catch {
+      setStatus(`${saved} The backup reminder could not be updated.`);
+    }
   });
 
   return <section className="panel">

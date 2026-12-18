@@ -11,3 +11,18 @@ export const backupCollections = [
 ] as const;
 export const issuedCollections = ['portalOffers', ...documentModules.map(key => 'portal_' + key)];
 
+
+export type BackupSnapshot = {
+  app: 'ah-dashboard';
+  format: 2;
+  exportedAt: string;
+  collections: Record<string, { id: string; sortAt: string; data: object }[]>;
+};
+
+export const backupManifestFile = 'manifest.json';
+export type BackupSummary = { records: number; pdfsIncluded: number; issues: number };
+
+export type BackupFrame = {
+  name: string;
+  size: number;
+};

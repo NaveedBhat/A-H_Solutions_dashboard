@@ -19,6 +19,7 @@ test('search covers the whole register, the activity log is admin-only, and back
   const log = await (await request.get('/api/system/audit', { headers: admin })).json();
   expect(log.items.length).toBeGreaterThan(0);
   expect(typeof log.items[0].actor).toBe('string');
+  expect((await request.get('/api/system/backup?format=bundle', { headers: hr })).status()).toBe(403);
   expect((await request.post('/api/system/backup-done', { headers: hr, data: {} })).status()).toBe(403);
   expect((await request.post('/api/system/backup-done', { headers: admin, data: {} })).ok()).toBe(true);
   expect((await (await request.get('/api/system/status', { headers: admin })).json()).lastBackup.by).toBeTruthy();
@@ -50,4 +51,27 @@ test('employees can be exported and imported from a spreadsheet', async ({ page 
   await expect(page.getByText('Employee ID DEMO-001 is already in use')).toBeVisible();
   await page.getByLabel('Search employees').fill('Imported ' + code);
   await expect(page.getByRole('button', { name: 'Imported ' + code, exact: true })).toBeVisible();
+});
+
+
+test('the existing backup button downloads one ZIP from one snapshot', async ({ page }) => {
+  await page.goto('/#overview');
+  await page.getByLabel('Work email').fill('admin@example.test');
+  await page.getByLabel('Password', { exact: true }).fill(password);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByText('System administration', { exact: true }).click();
+  const requests: string[] = [];
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (url.pathname === '/api/system/backup') requests.push(url.pathname + url.search);
+  });
+  const downloaded = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download full backup' }).click();
+  const file = await downloaded;
+  expect(file.suggestedFilename()).toMatch(/^ah-dashboard-backup-\d{4}-\d{2}-\d{2}\.zip$/);
+  const bytes = readFileSync((await file.path())!);
+  expect(bytes.readUInt32LE(bytes.length - 22)).toBe(0x06054b50);
+  for (const name of ['backup.json', 'backup.xlsx', 'manifest.json']) expect(bytes.includes(name)).toBe(true);
+  await expect(page.getByRole('status').filter({ hasText: 'Backup downloaded' })).toContainText(/\d+ records and \d+ PDFs/);
+  expect(requests).toEqual(['/api/system/backup?format=bundle']);
 });

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { backupCollections, issuedCollections } from '../shared/system';
+import { backupCollections, issuedCollections, type BackupSnapshot } from '../shared/system';
 import type { Offer, Staff } from '../shared/domain';
 import type { ModuleRecord } from '../shared/modules';
 import { repairPdf } from './archive';
@@ -9,6 +9,7 @@ import { audit } from './offers';
 import type { Env } from './environment';
 import { HttpError, json } from './http';
 import { auditCutoff, keepDays } from './auditPolicy';
+import { fullBackup } from './fullBackup';
 
 function ensure(condition: boolean, status: number, message: string): asserts condition { if (!condition) throw new HttpError(status, message); }
 
@@ -49,7 +50,8 @@ export async function system(request: Request, env: Env, staff: Staff, operation
     if (!url.searchParams.has('collection')) {
       const collections = await db.backupSnapshot(backupCollections);
       if (!collections) throw new HttpError(413, 'This database exceeds the dashboard backup limit. Use the D1 export procedure in the runbook.');
-      return json({ app: 'ah-dashboard', format: 2, exportedAt: new Date().toISOString(), collections });
+      const snapshot: BackupSnapshot = { app: 'ah-dashboard', format: 2, exportedAt: new Date().toISOString(), collections };
+      return url.searchParams.get('format') === 'bundle' ? fullBackup(env, snapshot) : json(snapshot);
     }
     // Raw records, 200 at a time. The browser stitches the pages into one file, so the heavy work happens there.
     const collection = z.enum(backupCollections).parse(url.searchParams.get('collection'));

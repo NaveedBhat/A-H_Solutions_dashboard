@@ -15,18 +15,24 @@ export function crc32(bytes: Uint8Array) {
 
 export type ZipFile = { name: string; data: Uint8Array };
 
-export function buildZip(files: ZipFile[], now = new Date()): Uint8Array {
+/** Emits stored ZIP entries incrementally so a caller can stream large archives. */
+export function zipWriter(now = new Date()) {
   const text = new TextEncoder();
   const time = ((now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1)) & 0xffff;
   const day = (((Math.max(now.getFullYear(), 1980) - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate()) & 0xffff;
-  const parts: Uint8Array[] = [];
   const directory: Uint8Array[] = [];
+  const max32 = 0xffffffff;
   let offset = 0;
-  const push = (bytes: Uint8Array) => { parts.push(bytes); offset += bytes.length; };
+  let directorySize = 0;
   const header = (size: number) => { const bytes = new Uint8Array(size); return { bytes, view: new DataView(bytes.buffer) }; };
 
-  for (const file of files) {
+  function add(file: ZipFile) {
     const name = text.encode(file.name);
+    const nextOffset = offset + 30 + name.length + file.data.length;
+    const nextDirectorySize = directorySize + 46 + name.length;
+    if (name.length > 0xffff || directory.length >= 0xfffe || nextOffset + nextDirectorySize + 22 >= max32) {
+      throw new Error('The ZIP exceeds its supported size. Contact support for a larger export.');
+    }
     const crc = crc32(file.data);
     const local = header(30 + name.length);
     local.view.setUint32(0, 0x04034b50, true); local.view.setUint16(4, 20, true); local.view.setUint16(6, 0x0800, true);
@@ -41,16 +47,25 @@ export function buildZip(files: ZipFile[], now = new Date()): Uint8Array {
     entry.view.setUint16(28, name.length, true); entry.view.setUint32(42, offset, true); entry.bytes.set(name, 46);
     directory.push(entry.bytes);
 
-    push(local.bytes); push(file.data);
+    offset = nextOffset;
+    directorySize = nextDirectorySize;
+    return [local.bytes, file.data];
   }
-  const start = offset;
-  for (const entry of directory) push(entry);
-  const end = header(22);
-  end.view.setUint32(0, 0x06054b50, true); end.view.setUint16(8, files.length, true); end.view.setUint16(10, files.length, true);
-  end.view.setUint32(12, offset - start, true); end.view.setUint32(16, start, true);
-  push(end.bytes);
 
-  const out = new Uint8Array(offset);
+  function finish() {
+    const end = header(22);
+    end.view.setUint32(0, 0x06054b50, true);
+    end.view.setUint16(8, directory.length, true); end.view.setUint16(10, directory.length, true);
+    end.view.setUint32(12, directorySize, true); end.view.setUint32(16, offset, true);
+    return [...directory, end.bytes];
+  }
+  return { add, finish };
+}
+
+export function buildZip(files: ZipFile[], now = new Date()): Uint8Array {
+  const zip = zipWriter(now);
+  const parts = [...files.flatMap(zip.add), ...zip.finish()];
+  const out = new Uint8Array(parts.reduce((total, bytes) => total + bytes.length, 0));
   let at = 0;
   for (const part of parts) { out.set(part, at); at += part.length; }
   return out;

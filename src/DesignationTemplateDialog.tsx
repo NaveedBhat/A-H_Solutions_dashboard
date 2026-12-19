@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { jioFiberRetainerRole, jioFiberTeamLeadDesignation, designationTemplateSchema, type AgreementRole, type DesignationTemplate, type DesignationTemplateInput } from '../shared/modules';
+import { jioFiberRetainerRole, isJioFiberTeamLead, designationTemplateSchema, type AgreementRole, type DesignationTemplate, type DesignationTemplateInput } from '../shared/modules';
 import { AgreementCompensation, collectCompensation, compensationDefaults } from './AgreementCompensation';
 
 const payChoices: { label: string; role: AgreementRole }[] = [
@@ -32,7 +32,7 @@ export function DesignationTemplateDialog({ initialRole, jioFiberOnly = false, c
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (saving) return;
-    if (jioFiberOnly && name.trim().toLowerCase() === jioFiberTeamLeadDesignation.toLowerCase()) {
+    if (jioFiberOnly && isJioFiberTeamLead(name)) {
       setError('Team Lead is already available in the designation choices.');
       return;
     }

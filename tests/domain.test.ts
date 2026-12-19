@@ -959,6 +959,13 @@ test('the JioFiber retainership requires a reference and a positive target and r
 });
 
 
+test('JioFiber recognizes both current and legacy Team Lead designations', async () => {
+  const { isJioFiberTeamLead } = await import('../shared/modules');
+  assert.equal(isJioFiberTeamLead('Team Lead'), true);
+  assert.equal(isJioFiberTeamLead(' Team Leader '), true);
+  assert.equal(isJioFiberTeamLead('Telecalling Executive'), false);
+});
+
 test('JioFiber confirmation payouts use the eligibility floor, precise proration and above-target incentive', async () => {
   const { verifiedActivationPayout } = await import('../documents/jioFiberConfirmationPdf');
   const examples = [[0, 0], [9, 0], [10, 25_641], [250, 641_026], [390, 1_000_000], [391, 1_003_000], [500, 1_330_000]];

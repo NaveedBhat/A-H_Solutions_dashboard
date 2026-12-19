@@ -60,6 +60,10 @@ export const allGovernmentProjectsId = 'all-government-projects';
 export const allGovernmentProjectsLabel = 'All Government Projects (A&H Solutions)';
 export const pendingAgreementReference = 'Assigned-on-save';
 export const jioFiberTeamLeadDesignation = 'Team Lead';
+export function isJioFiberTeamLead(designation?: string) {
+  const value = designation?.trim().toLowerCase();
+  return value === jioFiberTeamLeadDesignation.toLowerCase() || value === 'team leader';
+}
 export const jioFiberRetainerRole = 'JioFiber Telecalling Retainership';
 export const jioFiberRetainerDesignation = 'Telecalling Executive';
 export const jioFiberRetainerWorkMode = 'Work From Home';

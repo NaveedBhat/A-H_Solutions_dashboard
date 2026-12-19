@@ -1,4 +1,4 @@
-import { agreementParticulars, jioFiberRetainerDesignation, jioFiberTeamLeadDesignation, jioFiberRetainerMonthlyPaise, minimumVerifiedActivations, type ModuleRecord } from '../shared/modules';
+import { agreementParticulars, jioFiberRetainerDesignation, isJioFiberTeamLead, jioFiberRetainerMonthlyPaise, minimumVerifiedActivations, type ModuleRecord } from '../shared/modules';
 import { formatMoney } from '../shared/domain';
 import { formatLongDate } from './agreementFormat';
 import { jioFiberConfirmationTerms } from './jioFiberConfirmationTerms';
@@ -23,7 +23,7 @@ export function renderJioFiberConfirmation(record: ModuleRecord<'agreements'>, l
   const target = input.monthlyActivationTarget || 390;
   const full = input.monthlyBase || jioFiberRetainerMonthlyPaise;
   const designation = input.customDesignation || jioFiberRetainerDesignation;
-  const teamLead = designation.toLowerCase() === jioFiberTeamLeadDesignation.toLowerCase();
+  const teamLead = isJioFiberTeamLead(designation);
   const terms = jioFiberConfirmationTerms.map(([kind, text, teamLeadText]) =>
     [kind, teamLead && teamLeadText ? teamLeadText : text] as const);
   const issueDate = formatLongDate(input.date);

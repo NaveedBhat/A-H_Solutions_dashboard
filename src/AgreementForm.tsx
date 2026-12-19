@@ -2,7 +2,7 @@ import { PortalSelect } from './PortalSelect';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { CircleCheck, FilePenLine, Scale, ShieldCheck } from 'lucide-react';
 import { businessDate } from '../shared/domain';
-import { allGovernmentProjectsId, allGovernmentProjectsLabel, governmentAgreementRole, pendingAgreementReference, jioFiberRetainerRole, jioFiberRetainerDesignation, jioFiberTeamLeadDesignation, jioFiberRetainerWorkMode, agreementParticulars, agreementRoles, bloodGroups, type AgreementParticulars, type AgreementRole as Role, type DesignationTemplate, type DesignationTemplateInput, type ModuleRecord } from '../shared/modules';
+import { allGovernmentProjectsId, allGovernmentProjectsLabel, governmentAgreementRole, pendingAgreementReference, jioFiberRetainerRole, jioFiberRetainerDesignation, jioFiberTeamLeadDesignation, isJioFiberTeamLead, jioFiberRetainerWorkMode, agreementParticulars, agreementRoles, bloodGroups, type AgreementParticulars, type AgreementRole as Role, type DesignationTemplate, type DesignationTemplateInput, type ModuleRecord } from '../shared/modules';
 import { AgreementCompensation, collectCompensation, compensationDefaults, compensationTemplates } from './AgreementCompensation';
 import { DesignationTemplateDialog } from './DesignationTemplateDialog';
 import type { ModuleOptions } from './ModuleForm';
@@ -259,7 +259,7 @@ export function AgreementForm({ existing, options, busy, loadEmployee, loadEmplo
           })}</div>
         </>}
       </div>
-      <AgreementCompensation role={role} teamLead={choiceId === teamLeadChoice} amounts={currentAmounts} changeAmount={(key, value) =>
+      <AgreementCompensation role={role} teamLead={retainership && isJioFiberTeamLead(choice.name)} amounts={currentAmounts} changeAmount={(key, value) =>
         setAmounts(previous => ({ ...previous, [compensationKey]: { ...currentAmounts, [key]: value } }))}/>
       <section className="agreement-card agreement-clauses" aria-labelledby="agreement-clauses">
         <h3 id="agreement-clauses"><Scale size={18} aria-hidden="true"/> Included Clauses & Legal Framework</h3>

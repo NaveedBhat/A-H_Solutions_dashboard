@@ -11,7 +11,7 @@ import { businessDate } from '../shared/domain';
 import { EmployeeCheckoutSummary } from './EmployeeCheckoutSummary';
 import { useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { ArrowDownLeft, ArrowRight, ArrowUpRight, BadgeCheck, BriefcaseBusiness, Building2, CalendarCheck, CalendarDays, ChevronLeft, ChevronRight, CircleCheck, Clock3, Info, House, IdCard, LayoutGrid, LogIn, LogOut, MapPin, UserRound, type LucideIcon } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, BadgeCheck, BriefcaseBusiness, Building2, CalendarCheck, CalendarDays, ChevronLeft, ChevronRight, CircleCheck, Clock3, Info, House, IdCard, LayoutGrid, LogIn, LogOut, MapPin, UserRound, type LucideIcon } from 'lucide-react';
 import { employeeUnpaidBreakMinutes, type EmployeeAttendance, type EmployeeAttendanceDay, type EmployeePortalSession } from '../shared/employeePortal';
 import { api } from './client';
 import { attendanceWorkLocations, type AttendanceWorkLocation } from '../shared/modules';

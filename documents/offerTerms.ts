@@ -29,15 +29,12 @@ export function compensationTerms(employee: Employee) {
 export function offerDefaultSections(v: Record<string, string>) {
   return [
 [
-    `A&H Solutions is pleased to extend this formal offer of employment to you for the position of ${v.jobTitle} (${v.department}). We are excited to have you join our organization and become part of a team focused on delivering dependable solutions and creating meaningful value for our clients and stakeholders.`,
-    `Your appointment will take effect from ${v.joiningDate}. You will be based at ${v.location} and assigned to ${v.project}, reporting to ${v.manager}, with your day-to-day responsibilities aligned with the requirements of your assigned position and the operational needs of the organization.`,
-    'Your role carries an important responsibility towards the quality, reliability and timely completion of the work entrusted to you. You are expected to understand the objectives associated with your position, communicate effectively with the relevant team members and contribute consistently towards the work assigned to you.',
-    'At A&H Solutions, we value accountability, professional conduct and responsible execution. Your association with the Company requires you to maintain appropriate standards while dealing with colleagues, customers, clients, business partners and information accessed during the course of your employment.',
-    'The employment offered through this letter is subject to the terms described in the following sections of this document. These sections provide the applicable details concerning your compensation, role expectations, workplace responsibilities, confidentiality, conduct and other matters relevant to your employment.',
-    'We look forward to your contribution and hope that your association with A&H Solutions develops into a productive and rewarding professional journey.',
-    'In carrying out your responsibilities, you will be expected to plan and execute assigned work with due care, meet reasonable timelines, maintain clear communication and promptly bring relevant operational matters to the attention of the appropriate reporting authority. The nature and scope of your responsibilities may evolve as the requirements of your role and the organization change.',
-    'Your initial period with A&H Solutions will also provide an opportunity for both you and the Company to assess the suitability of the working arrangement. During this period, your work quality, reliability, professional approach, attendance and ability to perform the responsibilities entrusted to you may be reviewed.',
-    'Successful continuation of your employment will depend upon satisfactory performance and adherence to the applicable terms and requirements of the Company. Any formal confirmation or further employment communication, where applicable, will be issued by A&H Solutions separately.',
+    `A&H Solutions is pleased to offer you the position of ${v.jobTitle} in ${v.department}, starting on ${v.joiningDate}. Your work location is ${v.location}. You will be assigned to ${v.project} and report to ${v.manager}.`,
+    'Please confirm your acceptance by signing the acknowledgement at the end of this letter. If you have questions about the offer or your joining arrangements, contact the HR team before signing.',
+    'Your reporting manager will guide you on your initial assignments, expected deliverables and reporting arrangements. We expect you to complete work with due care, meet agreed deadlines and raise issues early so they can be addressed.',
+    'During your initial period, the Company may review your work quality, attendance, reliability and progress in the role. Continued employment is subject to satisfactory performance and compliance with company policies. Any formal confirmation will be communicated separately where applicable.',
+    'The following sections set out your compensation, employment conditions and responsibilities. Please review them together with the salary annexure before accepting the offer.',
+    'We look forward to welcoming you to A&H Solutions.',
   ],
 [
     v.compensationTerms,

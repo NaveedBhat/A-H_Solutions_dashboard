@@ -9,13 +9,14 @@ import { Empty, SkeletonTable } from './ui';
 import { ReportButton } from './ReportButton';
 
 const route = '/staff-access';
+type PortalStaffAccount = StaffAccount & { role: StaffPortalRole };
 type StaffChange = { role: StaffPortalRole; active: boolean };
 
 function AccessForm({ account, busy, onCancel, onSave }: {
-  account?: StaffAccount; busy: boolean; onCancel: () => void;
+  account?: PortalStaffAccount; busy: boolean; onCancel: () => void;
   onSave: (fields: StaffChange & { email?: string; displayName?: string }) => void;
 }) {
-  const [role, setRole] = useState<StaffPortalRole>(account?.role === 'admin' ? 'admin' : 'hr');
+  const [role, setRole] = useState<StaffPortalRole>(account?.role ?? 'hr');
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -31,7 +32,7 @@ function AccessForm({ account, busy, onCancel, onSave }: {
         <label>Full name<input name="displayName" placeholder="e.g. Amina Dar" required maxLength={120} autoFocus/></label>
         <label>Work email<input name="email" type="email" placeholder="e.g. name@company.com" required maxLength={250}/></label>
       </>}
-      <div className="portal-select-field"><span>Role</span><PortalSelect label="Role" value={role} autoFocus={Boolean(account)} onChange={value => setRole(value === 'admin' ? 'admin' : 'hr')}>
+      <div className="portal-select-field"><span>Role</span><PortalSelect label="Role" value={role} autoFocus={Boolean(account)} onChange={value => { if (staffPortalRoles.some(role => role === value)) setRole(value as StaffPortalRole); }}>
         {staffPortalRoles.map(value => <option value={value} key={value}>{roleNames[value]}</option>)}</PortalSelect></div>
       {account && <div className="portal-select-field"><span>Access</span><PortalSelect label="Access" name="active" defaultValue={String(account.active)}>
         <option value="true">Active</option><option value="false">Revoked</option>
@@ -48,9 +49,9 @@ function AccessForm({ account, busy, onCancel, onSave }: {
 }
 
 export default function StaffAccess({ user }: { user: User }) {
-  const [page, setPage] = useState<PageResult<StaffAccount>>({ items: [], next: null });
-  const [editing, setEditing] = useState<StaffAccount | 'new' | null>(null);
-  const [pendingAccess, setPendingAccess] = useState<StaffAccount | null>(null);
+  const [page, setPage] = useState<PageResult<PortalStaffAccount>>({ items: [], next: null });
+  const [editing, setEditing] = useState<PortalStaffAccount | 'new' | null>(null);
+  const [pendingAccess, setPendingAccess] = useState<PortalStaffAccount | null>(null);
   const accessDialog = useRef<HTMLDialogElement>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -76,7 +77,7 @@ export default function StaffAccess({ user }: { user: User }) {
     setLoading(true);
     setError('');
     try {
-      const result = await api<PageResult<StaffAccount>>(user, route + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''));
+      const result = await api<PageResult<PortalStaffAccount>>(user, route + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''));
       setPage(previous => cursor ? {
         items: [...new Map([...previous.items, ...result.items].map(account => [account.uid, account])).values()],
         next: result.next,
@@ -112,8 +113,8 @@ export default function StaffAccess({ user }: { user: User }) {
     setError('');
     try {
       const account = target === 'new'
-        ? await api<StaffAccount>(user, route, fields)
-        : await api<StaffAccount>(user, `${route}/${target.uid}`, {
+        ? await api<PortalStaffAccount>(user, route, fields)
+        : await api<PortalStaffAccount>(user, `${route}/${target.uid}`, {
           ...fields, previous: { role: target.role, active: target.active },
         });
       setPage(previous => ({
@@ -150,7 +151,7 @@ export default function StaffAccess({ user }: { user: User }) {
       <div className="staff-access-dialog-actions">
         <button type="button" className="button" autoFocus disabled={saving} onClick={() => accessDialog.current?.close()}>Cancel</button>
         <button type="button" className="button primary" disabled={!pendingAccess || saving}
-          onClick={() => { if (pendingAccess) void save({ role: pendingAccess.role === 'admin' ? 'admin' : 'hr', active: !pendingAccess.active }, pendingAccess); }}>
+          onClick={() => { if (pendingAccess) void save({ role: pendingAccess.role, active: !pendingAccess.active }, pendingAccess); }}>
           {saving ? 'Saving…' : pendingAccess?.active ? 'Revoke access' : 'Restore access'}
         </button>
       </div>

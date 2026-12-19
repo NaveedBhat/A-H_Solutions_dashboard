@@ -9,8 +9,8 @@ import { loadCompanyStamp, loadIssuanceSignature } from './documentBrand';
 import { applyOfferAction, audit, offerBytes, offersCollection } from './offers';
 import { authenticate } from './staff';
 import { staffAccess } from './staffAccess';
-import { staffPortalRoleError } from '../shared/staffAccess';
-import { canReadModule, documentModules, isFieldLeader, type ModuleKey, type ModuleRecord } from '../shared/modules';
+import { isStaffPortalRole, isTlRegister, staffPortalRoleError } from '../shared/staffAccess';
+import { canReadModule, documentModules, isFieldLeader, jioFiberRetainerRole, reportActivities, showGooglePayRevisitReports, type ModuleKey, type ModuleRecord } from '../shared/modules';
 
 import { body, HttpError, json, noCache } from './http';
 import { moduleApi, visibleProjects } from './modules';
@@ -20,9 +20,10 @@ import { reviseDocument } from './documentVersions';
 import { FieldSurveyOverflow } from '../documents/fieldSurveyPdf';
 import { UnsupportedDocumentText } from '../documents/typefaces';
 import { payrollRun } from './payrollRuns';
-import { deleteApi } from './deletion';
+import { deleteApi, retryPendingPdfDeletions } from './deletion';
 import { auditCutoff } from './auditPolicy';
-import { employeeCollection, employeeProfile, employmentEntry } from './employees';
+import { employeeCodeInUse, employeeCollection, employeeProfile, employeeRecordId, employmentEntry, guardEmployeeCode, nextEmployeeCode } from './employees';
+import { matchIssuedEmployee } from './issuedEmployee';
 import { health, system } from './system';
 import { templates } from './templates';
 import { blockIfSoon, heldSections } from './features';
@@ -41,18 +42,27 @@ async function api(request: Request, env: Env) {
   if (url.pathname === '/api/employee-portal/session' || url.pathname === '/api/employee-portal/attendance' || url.pathname === '/api/employee-portal/presence' || url.pathname === '/api/employee-portal/leave' || url.pathname === '/api/employee-portal/profile-corrections') return employeePortal(request, env, url);
   const staff = await authenticate(request, env);
   if (!staff) throw new HttpError(401, 'An active staff account is required.');
+  if (staff.role === 'tl') {
+    const [, , route, register] = url.pathname.split('/');
+    const canRead = request.method === 'GET' && (
+      url.pathname === '/api/session' || url.pathname === '/api/leave-requests' ||
+      (route === 'modules' && isTlRegister(register ?? ''))
+    );
+    const canLogExport = request.method === 'POST' && url.pathname === '/api/export-log';
+    if (!canRead && !canLogExport) throw new HttpError(403, 'This action is restricted for TL accounts.');
+  }
   blockIfSoon(env, url.pathname, request.method);
   const systemRoute = url.pathname.match(/^\/api\/system\/(usage|status|backup|backup-done|audit|verify|repair)$/);
   if (systemRoute) return system(request, env, staff, systemRoute[1] ?? '');
   const templateRoute = url.pathname.match(/^\/api\/templates(?:\/(.*))?$/);
   if (templateRoute) return templates(request, env, staff, (templateRoute[1] ?? '').split('/').filter(Boolean));
   if (url.pathname === '/api/session' && request.method === 'GET') {
-    if (staff.role !== 'admin' && staff.role !== 'hr') throw new HttpError(403, staffPortalRoleError);
+    if (!isStaffPortalRole(staff.role)) throw new HttpError(403, staffPortalRoleError);
     return json({ ...staff, heldSections: heldSections(env), pdfMode: serverPdf(env) ? 'server' : 'browser', employeePortalEnabled: employeePortalEnabled(env) });
   }
   if (url.pathname === '/api/office-hours') return employeeSettingsApi(request, env, staff, 'office-hours');
   if (url.pathname === '/api/break-policy') return employeeSettingsApi(request, env, staff, 'break-policy');
-  if (employeePortalEnabled(env) && ['/api/leave-requests', '/api/leave-policy'].includes(url.pathname) && ['GET', 'POST'].includes(request.method)) {
+  if (['/api/leave-requests', '/api/leave-policy'].includes(url.pathname) && ['GET', 'POST'].includes(request.method)) {
     return adminLeave(request, env, staff, url.pathname.endsWith('/leave-policy'));
   }
   if (employeePortalEnabled(env) && url.pathname === '/api/profile-corrections') return adminProfileCorrections(request, env, staff);
@@ -62,18 +72,20 @@ async function api(request: Request, env: Env) {
   if (staffRoute) return staffAccess(request, env, staff, staffRoute[1]);
   if (['/api/brand/signature', '/api/brand/stamp'].includes(url.pathname) && request.method === 'GET') {
     if (staff.role !== 'admin') throw new HttpError(403, 'Only administrators can issue official documents.');
-    const png = url.pathname === '/api/brand/stamp' ? await loadCompanyStamp(env) : await loadIssuanceSignature(env, false);
+    const png = url.pathname === '/api/brand/stamp' ? await loadCompanyStamp(env, false, url.searchParams.get('module') === 'political-survey-telecaller') : await loadIssuanceSignature(env, false);
     if (!png) throw new HttpError(503, 'The company signing asset is unavailable.');
     return new Response(png.buffer.slice(png.byteOffset, png.byteOffset + png.byteLength) as ArrayBuffer, { headers: { ...noCache, 'Content-Type': 'image/png' } });
   }
 
   if (url.pathname === '/api/oversight' && request.method === 'GET') {
-    const queues: { module: ModuleKey; title: string; states: string[] }[] = [
+    const queues: { key?: string; module: ModuleKey; title: string; states: string[]; position?: string; excludePosition?: string; activity?: typeof reportActivities[number] }[] = [
       { module: 'attendance', title: 'Attendance corrections', states: ['correction'] },
       { module: 'payslips', title: 'Payslips awaiting action', states: ['review', 'approved', 'issuing'] },
-      { module: 'reports', title: 'Jio Fiber & GPay Reports awaiting review', states: ['submitted'] },
+      { module: 'reports', title: 'Jio Fiber Reports awaiting review', states: ['submitted'],
+        activity: showGooglePayRevisitReports ? undefined : reportActivities[0] },
       { module: 'performance', title: 'Performance reviews pending', states: ['submitted'] },
-      { module: 'agreements', title: 'Agreements awaiting action', states: ['review', 'approved', 'issuing'] },
+      { module: 'agreements', title: 'Agreements awaiting action', states: ['review', 'approved', 'issuing'], excludePosition: jioFiberRetainerRole },
+      { key: 'jiofiber-offer', module: 'agreements', title: 'JioFiber offer letters awaiting action', states: ['review', 'approved', 'issuing'], position: jioFiberRetainerRole },
       { module: 'experience', title: 'Experience letters awaiting action', states: ['review', 'approved', 'issuing'] },
       { module: 'field-survey', title: 'Field survey letters awaiting action', states: ['review', 'approved', 'issuing'] },
       { module: 'political-survey-telecaller', title: 'Telecaller letters awaiting action', states: ['review', 'approved', 'issuing'] },
@@ -84,7 +96,7 @@ async function api(request: Request, env: Env) {
     const [offerCount, ...counts] = await Promise.all([
       (staff.role === 'admin' || staff.role === 'hr') && !held.includes('offers')
         ? db.countByState(offersCollection, offerReviewStates) : null,
-      ...visible.map(queue => db.countByState('portal_' + queue.module, queue.states)),
+      ...visible.map(queue => db.countByState('portal_' + queue.module, queue.states, queue.position, queue.excludePosition, queue.activity)),
     ]);
     return json([
       ...(offerCount === null ? [] : [{ module: 'offers', title: 'Offer letters', states: offerReviewStates, count: offerCount }]),
@@ -136,6 +148,9 @@ async function api(request: Request, env: Env) {
   if (url.pathname === '/api/export-log' && request.method === 'POST') {
     // A downloaded report holds personal and payroll data, so who took which report is recorded in the Activity log.
     const { report, rows, files } = z.object({ report: z.string().regex(/^[a-z-]{2,30}$/), rows: z.number().int().min(0).max(10_000_000), files: z.number().int().min(1).max(50).optional() }).parse(await body(request));
+    if (staff.role === 'tl' && report !== 'leave-requests' && !isTlRegister(report)) {
+      throw new HttpError(403, 'This report is restricted for TL accounts.');
+    }
     await database(env).commit([audit(staff, 'export-report', report, `${rows.toLocaleString('en-IN')} rows${files ? ` in ${files} files` : ''}`)]);
     return json({ logged: true });
   }
@@ -149,21 +164,37 @@ async function api(request: Request, env: Env) {
   // Employee and offer registers are limited to HR and administrators.
   if (!['admin', 'hr'].includes(staff.role)) throw new HttpError(403, 'You do not have access to this register.');
   const db = database(env);
+  if (url.pathname === '/api/employees/next-code' && request.method === 'GET') {
+    return json({ code: await nextEmployeeCode(db) });
+  }
+  if (url.pathname === '/api/employees/code-availability' && request.method === 'GET') {
+    const code = identifier.parse(url.searchParams.get('code'));
+    const exclude = identifier.nullable().parse(url.searchParams.get('exclude')) ?? '';
+    return json({ occupied: await employeeCodeInUse(db, code, exclude) });
+  }
   const profile = url.pathname.match(/^\/api\/employees\/([^/]+)$/);
   if (profile) return employeeProfile(request, env, staff, profile[1]);
 
   if (url.pathname === '/api/employees') {
     if (request.method === 'GET') return json(await db.list<Employee>(employeeCollection, url.searchParams.get('cursor'), {
       search: url.searchParams.get('q'),
-      employeeFilters: { model: url.searchParams.get('model'), status: url.searchParams.get('status') },
+      employeeFilters: {
+        model: url.searchParams.get('model'), status: url.searchParams.get('status'),
+        payCollections: (url.searchParams.get('pay') === '1' || url.searchParams.has('model'))
+          ? ['agreements', 'field-survey', 'political-survey-telecaller']
+            .filter(module => !heldSections(env).includes(module)).map(module => 'portal_' + module)
+          : undefined,
+      },
     }));
     if (request.method === 'POST') {
       const { offerLetterDate, ...fields } = employeeSchema.extend({
-        offerLetterDate: offerDraftSchema.shape.letterDate.optional(),
+        offerLetterDate: z.iso.date().optional(),
       }).parse(await body(request));
-      const id = fields.code.toUpperCase();
+      const code = fields.code.toUpperCase();
+      const id = await employeeRecordId(db, code);
       const { projectId, ...profileFields } = fields;
-      let employee: Employee = { ...profileFields, code: id, id, revision: crypto.randomUUID() };
+      let employee: Employee = { ...profileFields, code, id, revision: crypto.randomUUID() };
+      if (employee.manualEngagementPay) employee.compensation = { model: 'fixed', base: 0, housing: 0, allowances: 0 };
       const assignments = [];
       if (projectId) {
         if (staff.role !== 'admin') throw new HttpError(403, 'Only administrators can assign employees.');
@@ -176,16 +207,16 @@ async function api(request: Request, env: Env) {
           previousProjectId: null, assignedAt: new Date().toISOString(), assignedBy: staff.uid,
         } }, audit(staff, 'assign-employee', id));
       }
-      const offer = employee.status === 'Active' && !heldSections(env).includes('offers')
+      const offer = employee.status === 'Active' && !employee.manualEngagementPay && !heldSections(env).includes('offers')
         ? createOfferDraft(employee, offerLetterDate ?? businessDate(), staff.uid) : null;
       try {
         await db.commit([
           { collection: employeeCollection, id, data: employee }, employmentEntry(staff, employee),
           audit(staff, 'add-employee', id), ...assignments,
           ...(offer ? [{ collection: offersCollection, id: offer.id, data: offer }, audit(staff, 'draft-offer', offer.id)] : []),
-        ]);
+        ], guardEmployeeCode(db, code));
       } catch (error) {
-        if (error instanceof WriteConflict) throw new HttpError(409, `Employee ID ${id} is already in use. Choose a different ID.`);
+        if (error instanceof WriteConflict) throw new HttpError(409, `Employee ID ${code} is already in use. Choose a different ID.`);
         throw error;
       }
       return json(employee, 201);
@@ -201,23 +232,57 @@ async function api(request: Request, env: Env) {
     return json({ items: held.includes('offers') ? [] : archive.items,
       documents: archive.documents.filter(record => (staff.role === 'admin' || record.module !== 'payslips') && !held.includes(record.module)) });
   }
+  if (url.pathname === '/api/offers/options' && request.method === 'GET') {
+    return json((await db.employeeChoices(employeeCollection, 'offers')).map(({ id, label }) => ({ id, label })));
+  }
+  const offerEmployeeOption = url.pathname.match(/^\/api\/offers\/options\/([^/]+)$/);
+  if (offerEmployeeOption && request.method === 'GET') {
+    const employee = await db.get<Employee>(employeeCollection, identifier.parse(offerEmployeeOption[1]));
+    if (!employee) throw new HttpError(404, 'Employee was not found.');
+    if (employee.data.status !== 'Active') throw new HttpError(409, 'This employee is not active.');
+    return json(employee.data);
+  }
   if (url.pathname === '/api/offers') {
     if (request.method === 'GET') {
+      const salaryOffersOnly = url.searchParams.get('kind') === 'salary';
       if (url.searchParams.get('queue') === 'review') {
         const items = await db.query<Offer>(offersCollection, 'workflowState', offerReviewStates);
         return json({ items: items.sort((a, b) => a.updatedAt.localeCompare(b.updatedAt)), next: null });
       }
       const view = url.searchParams.get('view');
       return json(await db.list<Offer>(offersCollection, url.searchParams.get('cursor'), {
-        search: url.searchParams.get('q'), voided: view === 'current' ? false : view === 'voided' ? true : undefined,
+        salaryOffersOnly, search: url.searchParams.get('q'), voided: view === 'voided' ? true : undefined,
+        documentHistory: view === 'history' ? true : view === 'current' ? false : undefined,
       }));
     }
     if (request.method === 'POST') {
       const draft = offerDraftSchema.parse(await body(request));
-      const employee = await db.get<Employee>(employeeCollection, draft.employeeId);
-      if (!employee) throw new HttpError(404, 'Employee was not found.');
-      if (employee.data.status !== 'Active') throw new HttpError(409, 'This employee is not active.');
-      const offer = createOfferDraft(employee.data, draft.letterDate, staff.uid);
+      let offer: Offer;
+      if (draft.employeeId) {
+        const employee = await db.get<Employee>(employeeCollection, draft.employeeId);
+        if (!employee) throw new HttpError(404, 'Employee was not found.');
+        if (employee.data.status !== 'Active') throw new HttpError(409, 'This employee is not active.');
+        if (employee.data.manualEngagementPay && !draft.terms) {
+          throw new HttpError(409, 'Enter the salary and terms for this offer.');
+        }
+        const terms = draft.terms;
+        const snapshot = terms ? {
+          ...employee.data, ...terms,
+          projectId: terms.project === employee.data.project ? employee.data.projectId : undefined,
+          manualEngagementPay: undefined,
+        } : employee.data;
+        if (draft.engagement) snapshot.compensation = { model: 'fixed', base: 0, housing: 0, allowances: 0 };
+        offer = createOfferDraft(snapshot, draft.letterDate, staff.uid);
+      } else if (draft.employee) {
+        const fields = draft.employee;
+        const match = await matchIssuedEmployee(db, fields);
+        if (match.employee && match.employee.status !== 'Active') throw new HttpError(409, 'This employee is not active.');
+        const code = match.employee?.code ?? fields.code.toUpperCase();
+        const employee: Employee = { ...fields, id: crypto.randomUUID(), code, status: 'Active' };
+        if (draft.engagement) employee.compensation = { model: 'fixed', base: 0, housing: 0, allowances: 0 };
+        offer = { ...createOfferDraft(employee, draft.letterDate, staff.uid), employeePending: true };
+      } else throw new HttpError(400, 'Select an employee or enter their details.');
+      if (draft.engagement) offer.engagement = draft.engagement;
       await db.commit([{ collection: offersCollection, id: offer.id, data: offer }, audit(staff, 'draft-offer', offer.id)]);
       return json(offer, 201);
     }
@@ -230,6 +295,10 @@ async function api(request: Request, env: Env) {
       return reviseDocument<Offer>(request, env, staff, offersCollection, id, async (source, draft) => {
         const employee = await db.get<Employee>(employeeCollection, source.employee.id);
         if (!employee) throw new HttpError(404, 'Employee was not found.');
+        if (source.engagement) return {
+          ...draft, employee: { ...source.employee, code: employee.data.code }, engagement: source.engagement,
+          letterDate: businessDate(), template: 'offer-v2',
+        };
         return { ...draft, employee: employee.data, letterDate: businessDate(), template: 'offer-v2' };
       });
     }
@@ -291,7 +360,9 @@ export default {
     }
   },
   async scheduled(event: ScheduledController, env: Env) {
-    if (event.cron === '30 21 * * *') await database(env).pruneAudit(auditCutoff());
+    if (event.cron === '30 21 * * *') {
+      await Promise.all([database(env).pruneAudit(auditCutoff()), retryPendingPdfDeletions(env)]);
+    }
     else await closeDueEmployeeShifts(env);
   },
 } satisfies ExportedHandler<Env>;

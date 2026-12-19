@@ -9,7 +9,7 @@ const dateFormat = new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'sh
 const dateLabel = (date: string) => date ? dateFormat.format(new Date(date + 'T00:00:00Z')) : '—';
 const money = (paise: number) => '₹' + formatMoney(paise);
 
-function AgreementCompensation({ input }: { input: ModuleRecord<'agreements'>['input'] }) {
+export function AgreementCompensation({ input }: { input: ModuleRecord<'agreements'>['input'] }) {
   if (input.position === jioFiberRetainerRole) {
     return <><strong>{money(input.monthlyBase)}/mo at target</strong>
       <small>{input.monthlyActivationTarget?.toLocaleString('en-IN')} verified activations · WFH</small></>;
@@ -54,6 +54,7 @@ export function AgreementRegistryRow({ record, busy, demo = false, onView, onPre
   onView: () => void; onPreview: () => void; onEdit?: () => void; onDownload: () => void; onDelete?: () => void; onDiscard?: () => void;
 }) {
   const input = record.input;
+  const documentLabel = input.position === jioFiberRetainerRole ? 'offer letter' : 'agreement';
   const employee = input.particulars ?? agreementParticulars(record.employee);
   const designation = input.customDesignation || (input.position === 'Full Stack Web Developer'
     ? [employee.designation, employee.department].filter(Boolean).join(' · ') : input.position === jioFiberRetainerRole ? jioFiberRetainerDesignation : '');
@@ -82,10 +83,10 @@ export function AgreementRegistryRow({ record, busy, demo = false, onView, onPre
       <div className="actions">
         <button type="button" className="button" onClick={onView} disabled={busy}>View</button>
         <PdfPreviewButton documentName={record.title} onClick={onPreview} disabled={busy}/>
-        {onEdit && <button type="button" className="icon-button" title="Edit agreement" aria-label={'Edit agreement for ' + record.title} onClick={onEdit} disabled={busy}><Pencil size={15} aria-hidden="true"/></button>}
-        {onDiscard && <button type="button" className="button" aria-label={'Discard draft agreement for ' + record.title} onClick={onDiscard} disabled={busy}><Trash2 size={16} aria-hidden="true"/> Discard</button>}
-        {onDelete && <button type="button" className="icon-button delete-action" title="Delete agreement" aria-label={'Delete agreement for ' + record.title} onClick={onDelete} disabled={busy}><Trash2 size={17} aria-hidden="true"/></button>}
-        <button type="button" className="icon-button agreement-download" aria-label={'Download agreement for ' + record.title} title="Download PDF" onClick={onDownload} disabled={busy}><Download size={17}/></button>
+        {onEdit && <button type="button" className="icon-button" title={'Edit ' + documentLabel} aria-label={'Edit ' + documentLabel + ' for ' + record.title} onClick={onEdit} disabled={busy}><Pencil size={15} aria-hidden="true"/></button>}
+        {onDiscard && <button type="button" className="button" aria-label={'Discard draft ' + documentLabel + ' for ' + record.title} onClick={onDiscard} disabled={busy}><Trash2 size={16} aria-hidden="true"/> Discard</button>}
+        {onDelete && <button type="button" className="icon-button delete-action" title={'Delete ' + documentLabel} aria-label={'Delete ' + documentLabel + ' for ' + record.title} onClick={onDelete} disabled={busy}><Trash2 size={17} aria-hidden="true"/></button>}
+        <button type="button" className="icon-button agreement-download" aria-label={'Download ' + documentLabel + ' for ' + record.title} title="Download PDF" onClick={onDownload} disabled={busy}><Download size={17}/></button>
       </div>
     </div></td>
   </tr>;

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { jioFiberRetainerRole, designationTemplateSchema, type AgreementRole, type DesignationTemplate, type DesignationTemplateInput } from '../shared/modules';
+import { jioFiberRetainerRole, jioFiberTeamLeadDesignation, designationTemplateSchema, type AgreementRole, type DesignationTemplate, type DesignationTemplateInput } from '../shared/modules';
 import { AgreementCompensation, collectCompensation, compensationDefaults } from './AgreementCompensation';
 
 const payChoices: { label: string; role: AgreementRole }[] = [
@@ -7,18 +7,18 @@ const payChoices: { label: string; role: AgreementRole }[] = [
   { label: 'Profit share only', role: 'Project Manager' },
   { label: 'Target-based payout', role: 'Sales Manager' },
   { label: 'Per-candidate payout', role: 'HR / Talent Acquisition' },
-  { label: 'JioFiber retainership', role: jioFiberRetainerRole },
   { label: 'Government retainer', role: 'Operation Head (Government Projects)' },
 ];
 
-export function DesignationTemplateDialog({ initialRole, create, onSaved, onCancel }: {
+export function DesignationTemplateDialog({ initialRole, jioFiberOnly = false, create, onSaved, onCancel }: {
   initialRole: AgreementRole;
+  jioFiberOnly?: boolean;
   create: (input: DesignationTemplateInput) => Promise<DesignationTemplate>;
   onSaved: (template: DesignationTemplate) => void;
   onCancel: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [role, setRole] = useState(initialRole);
+  const [role, setRole] = useState(jioFiberOnly ? jioFiberRetainerRole : initialRole);
   const [name, setName] = useState('');
   const [values, setValues] = useState<Partial<Record<AgreementRole, Record<string, string>>>>({});
   const [saving, setSaving] = useState(false);
@@ -32,6 +32,10 @@ export function DesignationTemplateDialog({ initialRole, create, onSaved, onCanc
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (saving) return;
+    if (jioFiberOnly && name.trim().toLowerCase() === jioFiberTeamLeadDesignation.toLowerCase()) {
+      setError('Team Lead is already available in the designation choices.');
+      return;
+    }
     const parsed = designationTemplateSchema.safeParse({ name, position: role, compensation: collectCompensation(role, amounts, true) });
     if (!parsed.success) {
       setError(parsed.error.issues.find(issue => issue.code === 'custom')?.message ?? 'Check the designation name and compensation fields.');
@@ -53,7 +57,7 @@ export function DesignationTemplateDialog({ initialRole, create, onSaved, onCanc
       <h2 id="designation-template-title">Add a designation template</h2>
       <label>Designation name<input value={name} onChange={event => setName(event.target.value)} maxLength={120}
         required placeholder="e.g. Regional Sales Lead"/></label>
-      <fieldset className="designation-pay-picker" disabled={saving}>
+      {!jioFiberOnly && <fieldset className="designation-pay-picker" disabled={saving}>
         <legend>How will this role be paid?</legend>
         <div>{payChoices.map(item => {
           const position = item.role === 'Sales Manager' && initialRole === 'Relationship Manager' ? initialRole : item.role;
@@ -65,7 +69,7 @@ export function DesignationTemplateDialog({ initialRole, create, onSaved, onCanc
             <span>{item.label}</span>
           </label>;
         })}</div>
-      </fieldset>
+      </fieldset>}
       <AgreementCompensation role={role} amounts={amounts} templateOnly changeAmount={(key, value) =>
         setValues(previous => ({ ...previous, [role]: { ...amounts, [key]: value } }))}/>
       {error && <p className="error" role="alert">{error}</p>}

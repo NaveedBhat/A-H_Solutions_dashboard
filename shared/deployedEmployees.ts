@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { label } from './domain';
+import { identifier, label } from './domain';
 
 export const deployedEmployeesCollection = 'portal_deployed-employees';
 export const deployedEmployeesPath = '/modules/deployed-employees';
@@ -20,9 +20,12 @@ export const deployedEmployeeFields = z.strictObject({
   salary: z.number().int().positive().max(100_000_000_000),
 });
 
+export const deployedEmployeeInput = deployedEmployeeFields.extend({ employeeId: identifier.nullable().optional() });
+
 export type DeployedEmployeeFields = z.infer<typeof deployedEmployeeFields>;
 export type DeployedEmployee = DeployedEmployeeFields & {
   id: string;
+  employeeId?: string;
   revision: string;
   createdAt: string;
 };

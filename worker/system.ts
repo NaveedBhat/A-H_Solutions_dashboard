@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { backupCollections, issuedCollections, type BackupSnapshot } from '../shared/system';
 import type { Offer, Staff } from '../shared/domain';
 import type { ModuleRecord } from '../shared/modules';
-import { repairPdf } from './archive';
+import { checkArchivePdf, repairPdf } from './archive';
 import { database } from './database';
 import { heldSections } from './features';
 import { audit } from './offers';
@@ -60,27 +60,29 @@ export async function system(request: Request, env: Env, staff: Staff, operation
     return json({ collection, items: page.items, next: page.next });
   }
   if (operation === 'verify' || operation === 'repair') {
-    // Re-checks stored PDFs (both copies) against the checksum written when they were issued. 25 per call keeps each request small.
+    // Re-checks stored PDFs (both copies) against the checksum written when they were issued. Bound the number of PDF bodies per call.
     // "repair" is the same walk, but heals a missing or damaged copy from the good one. It changes files, so it must be a POST.
     ensure(request.method === (operation === 'repair' ? 'POST' : 'GET'), 405, 'Method is unavailable.');
     const collection = z.enum(issuedCollections as [string, ...string[]]).parse(url.searchParams.get('collection'));
-    const page = await db.list<Offer | ModuleRecord>(collection, url.searchParams.get('cursor'), { state: 'issued', size: 25 });
+    const page = await db.dump(collection, url.searchParams.get('cursor'), 5, 'issued');
     const problems: { id: string; title: string; issue: string }[] = [];
     let repaired = 0;
-    for (const record of page.items) {
+    for (const entry of page.items) {
+      const record = entry.data as Offer | ModuleRecord;
       const title = 'employee' in record && record.employee ? `${record.employee.name} (${record.id.slice(0, 8)})` : record.id;
       if (!record.objectKey || !record.checksum) { problems.push({ id: record.id, title, issue: 'No stored file is recorded.' }); continue; }
-      const main = await env.DOCUMENTS.head(record.objectKey);
-      const copy = await env.BACKUPS?.head(record.objectKey);
-      const mainGood = main?.customMetadata?.sha256 === record.checksum;
-      const copyGood = !env.BACKUPS || copy?.customMetadata?.sha256 === record.checksum;
-      if (mainGood && copyGood) continue;
       if (operation === 'repair') {
         const result = await repairPdf(env, record.objectKey, record.checksum);
         if (result === 'lost') problems.push({ id: record.id, title, issue: 'Both copies are missing or damaged. Restore the file from your own backup.' });
-        else repaired += 1;
+        else if (result !== 'ok') repaired += 1;
       } else {
-        problems.push({ id: record.id, title, issue: !mainGood ? (main ? 'The stored file does not match its checksum.' : 'The stored file is missing.') : 'The backup copy is missing or damaged.' });
+        const main = await checkArchivePdf(env.DOCUMENTS, record.objectKey, record.checksum);
+        const copy = env.BACKUPS && await checkArchivePdf(env.BACKUPS, record.objectKey, record.checksum);
+        if (main.status === 'intact' && (!copy || copy.status === 'intact')) continue;
+        const issue = main.status === 'missing' ? 'The stored file is missing.'
+          : main.status === 'damaged' ? 'The stored file does not match its checksum.'
+          : main.status === 'metadata' ? 'The stored file has incorrect checksum metadata.' : 'The backup copy is missing or damaged.';
+        problems.push({ id: record.id, title, issue });
       }
     }
     return json({ collection, checked: page.items.length, problems, repaired, next: page.next });

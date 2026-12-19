@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import type { User } from 'firebase/auth';
-import { ArrowUpRight, BriefcaseBusiness, CalendarCheck, ChartNoAxesCombined, ChevronDown, ChevronRight, CircleCheck, ClipboardList, KeyRound, Landmark, Plus, ScrollText, FileBadge2, FileSignature, FileText, Receipt, ShieldCheck, Users, type LucideIcon } from 'lucide-react';
+import { ArrowUpRight, BriefcaseBusiness, CalendarCheck, ChartNoAxesCombined, ChevronDown, ChevronRight, CircleCheck, ClipboardList, Landmark, Plus, ScrollText, FileBadge2, FileSignature, FileText, Receipt, ShieldCheck, Users, type LucideIcon } from 'lucide-react';
 import { businessDate, formatMoney, type Staff } from '../shared/domain';
 import { canReadModule, type ModuleKey, type ModuleRecord } from '../shared/modules';
 import { moduleCatalog } from './moduleCatalog';
@@ -9,10 +9,11 @@ import { TodayOperations } from './TodayOperations';
 import { SystemPanel } from './SystemPanel';
 import { FullReportButton } from './ReportButton';
 import { fullReportKeys } from './reports';
+import { offerLetterTab } from './offerLetterNavigation';
 import { Empty, SkeletonList, shortDate, useLoad } from './ui';
 
 export type RecentDocument = { id: string; module: 'offers' | ModuleRecord['module']; title: string; issuedAt: string };
-type Queue = { module: string; title: string; count: number; states: string[] };
+type Queue = { key?: string; module: string; title: string; count: number; states: string[] };
 type Counts = { employees?: number | null; projects?: number | null; issuedThisMonth?: number };
 
 const queueIcon: Record<string, LucideIcon> = {
@@ -23,20 +24,17 @@ const documentIcon: Record<string, LucideIcon> = { offers: FileText, agreements:
 const overviewGroups: { title: string; links: { key: ModuleKey | 'letterhead' | 'deployed-employees'; label: string; icon: LucideIcon }[] }[] = [
   { title: 'Operations', links: [
     { key: 'attendance', label: 'Daily attendance', icon: CalendarCheck },
-    { key: 'reports', label: 'Jio Fiber & GPay reports', icon: ClipboardList },
+    { key: 'reports', label: 'Jio Fiber Reports', icon: ClipboardList },
     { key: 'performance', label: 'Performance tracking', icon: ChartNoAxesCombined },
     { key: 'projects', label: 'Projects', icon: BriefcaseBusiness },
     { key: 'government', label: 'Government projects', icon: Landmark },
     { key: 'deployed-employees', label: 'Deployed employees', icon: Users },
-    { key: 'credentials', label: 'TL / ASM credentials', icon: KeyRound },
   ] },
   { title: 'Documents & pay', links: [
     { key: 'agreements', label: 'Agreements', icon: FileSignature },
     { key: 'payslips', label: 'Payslips', icon: Receipt },
     { key: 'experience', label: 'Experience letters', icon: FileBadge2 },
     { key: 'letterhead', label: 'Official letterhead', icon: ScrollText },
-    { key: 'field-survey', label: 'Field Election Survey Letter', icon: FileText },
-    { key: 'political-survey-telecaller', label: 'Political Survey Telecaller', icon: FileText },
   ] },
 ];
 
@@ -92,10 +90,12 @@ export function Overview({ user, staff, soon, onView, onNavigate }: {
   const [showAllRecent, setShowAllRecent] = useState(false);
   const showPayroll = !hidden('payslips') && canReadModule('payslips', staff.role, staff.uid);
   const [systemOpened, setSystemOpened] = useState(false);
-  const workload = (queues.data ?? []).filter(queue => queue.count > 0).map(queue => ({
-    ...queue,
-    href: queue.module === 'offers' ? '#offers?queue=review' : '#' + queue.module + '?states=' + encodeURIComponent(queue.states.join(',')),
-  })).sort((a, b) => b.count - a.count);
+  const workload = (queues.data ?? []).filter(queue => queue.count > 0).map(queue => {
+    const path = offerLetterTab(queue.key ?? queue.module)?.href ?? '#' + queue.module;
+    const href = queue.module === 'offers' ? '#offers?queue=review'
+      : path + (path.includes('?') ? '&' : '?') + 'states=' + encodeURIComponent(queue.states.join(','));
+    return { ...queue, href };
+  }).sort((a, b) => b.count - a.count);
   const waiting = queues.data ? workload.reduce((sum, queue) => sum + queue.count, 0) : undefined;
   const ready = waiting !== undefined;
 
@@ -156,7 +156,7 @@ export function Overview({ user, staff, soon, onView, onNavigate }: {
               : <ul className="queue overview-workload">
                 {workload.map(queue => {
                   const Icon = queueIcon[queue.module] ?? FileText;
-                  return <li key={queue.module}><a className="row-link" href={queue.href}>
+                  return <li key={queue.key ?? queue.module}><a className="row-link" href={queue.href}>
                     <span className="row-icon" aria-hidden="true"><Icon size={16}/></span>
                     <span className="row-main"><strong>{queue.title}</strong>
                       <span className="overview-workload-track" aria-hidden="true"><span style={{ width: (queue.count / (waiting || 1) * 100) + '%' }}/></span>

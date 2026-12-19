@@ -57,7 +57,8 @@ export function SystemPanel({ user }: { user: User }) {
   const backup = () => run(async () => {
     setStatus('Preparing the backup ZIP. This can take a moment while the archived PDFs are checked…');
     const response = await request(user, '/system/backup?format=bundle');
-    const { archive, summary } = await buildBackupZip(await response.blob());
+    if (!response.body) throw new Error('The backup download did not start. Try again.');
+    const { archive, summary } = await buildBackupZip(response.body);
     saveFile(`ah-dashboard-backup-${fileDate()}.zip`, archive);
     const saved = `Backup downloaded with ${summary.records} records and ${summary.pdfsIncluded} PDFs.`;
     if (summary.issues) {

@@ -2,7 +2,8 @@ import { useEffect, useId, useState } from 'react';
 import { X } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { documentPrimaryAction, documentStatus, type OfferAction, type OfferState, type Staff } from '../shared/domain';
-import type { ModuleRecord } from '../shared/modules';
+import { jioFiberRetainerRole, type ModuleRecord } from '../shared/modules';
+import { jioFiberOfferTitle } from './offerLetterNavigation';
 import { pdfBlob } from './pdfClient';
 import { DocumentRevision, type RevisionAction } from './DocumentRevision';
 import { DocumentPdfPreview, type PdfPreviewSource } from './ScrollablePdfPreview';
@@ -14,6 +15,7 @@ export function ModuleDocument({ user, staff, record, demo = false, previewOnly 
   onEdit?: () => void; onClose: () => void;
 }) {
   const titleId = useId();
+  const jioFiberOffer = record.module === 'agreements' && 'position' in record.input && record.input.position === jioFiberRetainerRole;
   const [dialog, setDialog] = useState<HTMLDialogElement | null>(null);
   const [pdf, setPdf] = useState<PdfPreviewSource | null>(null);
   const [pdfError, setPdfError] = useState('');
@@ -36,7 +38,7 @@ export function ModuleDocument({ user, staff, record, demo = false, previewOnly 
     'approve-and-issue': 'Approve & issue',
   };
   return <dialog className={previewOnly ? "viewer document-viewer full-pdf-viewer" : "viewer document-viewer"} ref={setDialog} aria-labelledby={titleId} onCancel={event => { event.preventDefault(); onClose(); }}>
-    <header className="panel-title"><div><h2 id={titleId}>{moduleCatalog[record.module].title} · {record.title}</h2><p>{demo ? 'Sample / Draft' : (record.state === 'issued' ? documentStatus(record) : moduleStateLabels[record.state]) + ' · Version ' + (record.version ?? 1)}</p></div>
+    <header className="panel-title"><div><h2 id={titleId}>{jioFiberOffer ? jioFiberOfferTitle : moduleCatalog[record.module].title} · {record.title}</h2><p>{demo ? 'Sample / Draft' : (record.state === 'issued' ? documentStatus(record) : moduleStateLabels[record.state]) + ' · Version ' + (record.version ?? 1)}</p></div>
       <button className="icon-button" aria-label="Close document" onClick={onClose}><X size={19}/></button>
     </header>
     {(error || pdfError) && <p className="error" role="alert">{error || pdfError}</p>}
@@ -47,7 +49,7 @@ export function ModuleDocument({ user, staff, record, demo = false, previewOnly 
       {!previewOnly && ['issued', 'draft', 'review'].includes(record.state) && staff.role === 'admin' && onRevision &&
         <DocumentRevision record={record} busy={busy} onSubmit={onRevision}/>}
       <footer className="viewer-footer">
-        {!previewOnly && (record.state === 'draft' || (record.module === 'agreements' && record.state === 'issued')) && onEdit && <button type="button" className="button" disabled={busy} onClick={onEdit}>{record.state === 'issued' ? 'Edit agreement' : 'Edit draft'}</button>}
+        {!previewOnly && ['draft', 'issued'].includes(record.state) && onEdit && <button type="button" className="button" disabled={busy} onClick={onEdit}>{record.state === 'issued' ? (record.module === 'agreements' && !jioFiberOffer ? 'Edit agreement' : 'Edit letter') : 'Edit draft'}</button>}
         {pdf && !previewOnly && (record.module === 'field-survey' || record.module === 'political-survey-telecaller') && <a className="button" href={pdf.url} target="_blank" rel="noopener">Open to print</a>}
         {pdf && previewOnly && <a className="button" href={pdf.url} target="_blank" rel="noopener">Open PDF in new tab</a>}
         {pdf && <a className="button" download={`AH-${record.module}-${demo ? record.id : record.id.slice(0, 12)}.pdf`} href={pdf.url}>Download PDF</a>}

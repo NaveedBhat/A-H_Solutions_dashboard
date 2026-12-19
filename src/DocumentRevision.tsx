@@ -5,7 +5,7 @@ export type RevisionAction = 'reissue' | 'void' | 'discard';
 
 /**
  * Issued documents can be reissued or voided. A document that was never issued (a draft, or one in review) can be discarded instead:
- * it leaves the register, and a copy is kept in the backup so nothing is lost.
+ * the draft is permanently removed.
  */
 export function DocumentRevision({ record, busy, onSubmit }: {
   record: DocumentVersion & { state: string }; busy: boolean; onSubmit: (action: RevisionAction, reason: string) => void;
@@ -24,7 +24,7 @@ export function DocumentRevision({ record, busy, onSubmit }: {
     </label>
     <button className="button primary" disabled={busy}>{labels[action][1]}</button>
     <button type="button" className="button" disabled={busy} onClick={() => setAction(null)}>Cancel</button>
-    {action === 'discard' && <p className="form-hint">The document leaves this list for good. A copy stays in the backup, and the Activity log records who discarded it and why.</p>}
+    {action === 'discard' && <p className="form-hint">This permanently removes the document. The Activity log records who discarded it.</p>}
   </form>;
   if (record.state === 'draft' || record.state === 'review') return <div className="record-actions">
     <button className="button" disabled={busy} onClick={() => setAction('discard')}>Discard</button>
@@ -32,7 +32,7 @@ export function DocumentRevision({ record, busy, onSubmit }: {
   if (record.voidedAt && record.replacementId) return null;
   return <div className="record-actions">
     <button className="button" disabled={busy}
-      title={record.replacementId ? 'Open the replacement already linked to this document.' : 'Create a replacement draft. The original stays in history and is marked superseded when the replacement is issued.'}
+      title={record.replacementId ? 'Open the replacement already linked to this document.' : 'Create a replacement draft. The original stays in history and is listed as a previous version when the replacement is issued.'}
       onClick={() => record.replacementId ? onSubmit('reissue', 'Open linked replacement') : setAction('reissue')}>
       {record.replacementId ? 'Open replacement' : 'Reissue'}
     </button>

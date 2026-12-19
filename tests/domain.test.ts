@@ -152,9 +152,10 @@ test('held sections are refused for every role, other addresses stay open', () =
   assert.equal(sectionOfRequest('/api/employees/DEMO-001', 'GET'), 'employees');
   assert.equal(sectionOfRequest('/api/overview', 'GET'), null);
   for (const method of ['GET', 'POST']) {
-    assert.doesNotThrow(() => blockIfSoon(env, '/api/modules/political-survey-telecaller', method, comingSoon));
-    assert.throws(() => blockIfSoon(env, '/api/modules/deployed-employees', method, comingSoon), /coming soon/i);
-    assert.throws(() => blockIfSoon(env, '/api/modules/deployed-employees/123', method, comingSoon), /coming soon/i);
+    for (const path of ['/api/modules/political-survey-telecaller', '/api/modules/deployed-employees',
+      '/api/modules/deployed-employees/123', '/api/modules/performance', '/api/leave-requests', '/api/leave-policy']) {
+      assert.doesNotThrow(() => blockIfSoon(env, path, method, comingSoon));
+    }
   }
   const held = ['political-survey-telecaller', 'credentials', 'performance', 'reports',
     'leave-requests', 'profile-corrections', 'templates', 'audit'];
@@ -218,7 +219,8 @@ import { buildBackupZip } from '../src/backupDownload';
 import { system } from '../worker/system';
 import { DatabaseSync } from 'node:sqlite';
 import { database } from '../worker/database';
-import { deleteApi } from '../worker/deletion';
+import { deleteApi, retryPendingPdfDeletions } from '../worker/deletion';
+import { reviseDocument } from '../worker/documentVersions';
 import { payrollRun } from '../worker/payrollRuns';
 import type { Env } from '../worker/environment';
 /** A small stand-in for Cloudflare D1 that runs the real migration SQL, so the clean-up can be tried on real rows. */
@@ -294,6 +296,51 @@ test('Overview counts earlier open shifts and scopes them by project without sca
   assert(plan.some(row => String(row.detail).includes('records_open_attendance')));
 });
 
+test('employee directory filters issued engagement pay without changing fixed salary or using historical documents', async () => {
+  const { env } = stand_in();
+  const db = database(env);
+  const employeeCollection = 'portalEmployees';
+  const payCollections = ['portal_agreements', 'portal_field-survey', 'portal_political-survey-telecaller'];
+  const employee = (id: string, base = 0) => ({ id, compensation: { model: 'fixed', base, housing: 0, allowances: 0 } });
+  const projection = (id: string, person: ReturnType<typeof employee>, input: object, state = 'issued', flags = {}) => ({
+    id, employee: person, input, state, issuedAt: '2026-12-18T00:00:00Z', ...flags,
+  });
+  const retainer = employee('retainer');
+  const survey = employee('survey');
+  const salary = employee('salary', 2_300_000);
+  const voidOnly = employee('void-only');
+  const records = [
+    ...[retainer, survey, salary, voidOnly].map(data => ({ collection: employeeCollection, id: data.id, data })),
+    ...[
+      projection('retainer-agreement', retainer, { position: 'JioFiber Telecalling Retainership', monthlyBase: 1_900_000, monthlyActivationTarget: 390 }),
+      projection('retainer-draft', retainer, { position: 'JioFiber Telecalling Retainership', monthlyBase: 100_000 }, 'draft'),
+    ].map(data => ({ collection: 'portal_agreements', id: data.id, data })),
+    ...[
+      projection('survey-current', survey, { paymentBasis: 'Fixed Stipend', stipend: 2_100_000 }),
+      projection('survey-historical', survey, { paymentBasis: 'Daily Rate', stipend: 40_000 }, 'issued', { supersededAt: '2026-12-18', issuedAt: '2026-12-19' }),
+      projection('void-letter', voidOnly, { paymentBasis: 'Fixed Stipend', stipend: 2_100_000 }, 'issued', { voidedAt: '2026-12-18' }),
+      projection('salaried-stipend', salary, { paymentBasis: 'Fixed Stipend', stipend: 2_100_000 }),
+    ].map(data => ({ collection: 'portal_field-survey', id: data.id, data })),
+  ];
+  await db.commit(records);
+  const filtered = async (model: string, cursor: string | null = null) => db.list<import('../shared/domain').DirectoryEmployee>(
+    employeeCollection, cursor, { size: 1, employeeFilters: { model, status: null, payCollections } },
+  );
+  const target = await filtered('target-linked');
+  assert.equal(target.items[0]?.id, retainer.id);
+  assert.deepEqual(target.items[0]?.engagementPay, { model: 'target-linked', amount: 1_900_000, target: 390 });
+  assert.equal(target.next, null);
+  const stipend = await filtered('stipend');
+  assert.equal(stipend.items[0]?.id, survey.id);
+  assert.equal(stipend.items[0]?.engagementPay?.amount, 2_100_000);
+  assert.equal(stipend.next, null);
+  const fixed = await filtered('fixed');
+  const fixedEnd = await filtered('fixed', fixed.next);
+  assert.deepEqual([...fixed.items, ...fixedEnd.items].map(item => item.id).sort(), [salary.id, voidOnly.id].sort());
+  assert.equal([...fixed.items, ...fixedEnd.items].find(item => item.id === salary.id)?.compensation.base, 2_300_000);
+  assert.equal((await filtered('daily-rate')).items.length, 0);
+});
+
 test('recent documents apply the limit after excluding voided and superseded copies', async () => {
   const { env } = stand_in();
   const db = database(env);
@@ -306,6 +353,26 @@ test('recent documents apply the limit after excluding voided and superseded cop
   ]);
   const documents = await db.recentIssued(['portalOffers'], 1);
   assert.deepEqual(documents.map(record => ({ ...record })), [{ id: 'visible', module: 'offers', title: 'Amina Dar', issuedAt: older }]);
+});
+
+test('document history is excluded before pagination and preserved in full exports', async () => {
+  const { env } = stand_in();
+  const db = database(env);
+  for (const collection of ['portalOffers', 'portal_agreements', 'portal_experience', 'portal_payslips', 'portal_field-survey', 'portal_political-survey-telecaller']) {
+    const records = [
+      { id: 'current', state: 'draft', updatedAt: '2026-12-15T00:00:00Z', replacesId: 'prior' },
+      { id: 'prior', state: 'issued', updatedAt: '2026-12-16T00:00:00Z', replacementId: 'current' },
+      { id: 'previous', state: 'issued', updatedAt: '2026-12-17T00:00:00Z', supersededAt: '2026-12-17T00:00:00Z' },
+      { id: 'void', state: 'issued', updatedAt: '2026-12-18T00:00:00Z', voidedAt: '2026-12-18T00:00:00Z' },
+    ];
+    await db.commit(records.map(data => ({ collection, id: data.id, data })));
+    const current = await db.list<{ id: string }>(collection, null, { documentHistory: false, size: 1 });
+    assert.deepEqual(current.items.map(record => record.id), ['current']);
+    assert.equal(current.next, null);
+    const historical = await db.find<{ id: string }>(collection, { documentHistory: true, states: ['issued'] });
+    assert.deepEqual(historical.map(record => record.id), ['void', 'previous', 'prior']);
+    assert.equal((await db.list(collection)).items.length, 4);
+  }
 });
 
 const admin = { uid: 'admin', displayName: 'Admin', role: 'admin' as const, active: true, projectIds: [] };
@@ -336,7 +403,7 @@ test('the admin backup reads one snapshot and preserves original PDFs, mirror co
   env.DB.prepare = (sql: string) => { statements.push(sql); return prepare(sql); };
   const request = new Request('https://portal.test/api/system/backup?format=bundle');
   const response = await system(request, env, admin, 'backup');
-  const { archive, summary } = await buildBackupZip(await response.blob());
+  const { archive, summary } = await buildBackupZip(response.body!);
   assert.equal(archive.type, 'application/zip');
   assert.deepEqual(summary, { records: 5, pdfsIncluded: 3, issues: 1 });
   assert.equal(statements.length, 1);
@@ -389,6 +456,130 @@ function storedZipFiles(archive: Buffer) {
 const removeRecord = (env: Env, type: string, id: string, discardDraft?: true) => deleteApi(new Request('https://portal.test/api/delete', {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type, id, discardDraft }),
 }), env, admin);
+
+for (const [type, collection] of [['experience', 'portal_experience'], ['agreements', 'portal_agreements']]) {
+  test(`deleting an intermediate ${type} version keeps the surviving links and removes both PDF copies`, async () => {
+    const { env } = stand_in();
+    const db = database(env);
+    const deleted: [string, string | string[]][] = [];
+    const attempts: string[] = [];
+    const bucket = (name: string) => ({
+      async delete(keys: string | string[]) {
+        const firstAttempt = !attempts.includes(name);
+        attempts.push(name);
+        if (name === 'mirror' && firstAttempt) throw new Error('Temporary storage failure');
+        deleted.push([name, keys]);
+      },
+    }) as R2Bucket;
+    env.DOCUMENTS = bucket('original');
+    env.BACKUPS = bucket('mirror');
+    const timestamp = '2026-12-18T00:00:00Z';
+    const versions = [
+      { id: 'first', version: 1, replacementId: 'middle', supersededAt: timestamp },
+      { id: 'middle', version: 2, replacesId: 'first', replacementId: 'last', supersededAt: timestamp,
+        voidedAt: type === 'agreements' ? timestamp : undefined },
+      { id: 'last', version: 3, replacesId: 'middle' },
+    ];
+    await db.commit(versions.map(version => ({
+      collection, id: version.id,
+      data: { ...version, state: 'issued', updatedAt: timestamp, objectKey: `${type}/${version.id}.pdf` },
+    })));
+
+    const response = type === 'experience' ? await removeRecord(env, type, 'middle') :
+      await reviseDocument(new Request('https://portal.test/revision', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'delete-voided', reason: 'Remove the voided copy' }),
+      }), env, admin, collection, 'middle', () => { throw new Error('Deletion must not create a draft'); });
+
+    assert.equal(response.status, 200);
+    assert.equal(await db.get(collection, 'middle'), null);
+    const current = await db.list<{ id: string }>(collection, null, { documentHistory: false });
+    assert.deepEqual(current.items.map(item => item.id), ['last']);
+    const first = await db.get<{ replacementId: string; objectKey: string }>(collection, 'first');
+    const last = await db.get<{ replacesId: string; version: number; objectKey: string }>(collection, 'last');
+    assert.equal(last?.data.version, 3);
+    assert.equal(first?.data.objectKey, `${type}/first.pdf`);
+    assert.equal(last?.data.objectKey, `${type}/last.pdf`);
+    assert.deepEqual(deleted, [['original', [`${type}/middle.pdf`]], ['mirror', [`${type}/middle.pdf`]]]);
+    assert.deepEqual(attempts, ['original', 'mirror', 'mirror']);
+    assert.equal(first?.data.replacementId, 'last');
+    assert.equal(last?.data.replacesId, 'first');
+  });
+}
+
+for (const retry of ['manual retry', 'maintenance']) {
+  test(`a permanent PDF deletion can finish after R2 recovers by ${retry}`, async () => {
+    const { env } = stand_in();
+    const db = database(env);
+    const id = 'temporary-storage-outage';
+    const collection = 'portal_experience';
+    const objectKey = `experience/${id}.pdf`;
+    const originals = new Set([objectKey]);
+    const mirrors = new Set([objectKey]);
+    let available = false;
+    env.DOCUMENTS = { async delete(keys: string[]) { for (const key of keys) originals.delete(key); } } as R2Bucket;
+    env.BACKUPS = { async delete(keys: string[]) {
+      if (!available) throw new Error('Simulated R2 outage');
+      for (const key of keys) mirrors.delete(key);
+    } } as R2Bucket;
+    await db.commit([{ collection, id, data: { id, state: 'issued', objectKey } }]);
+
+    await assert.rejects(removeRecord(env, 'experience', id), { status: 503 });
+    assert.equal(await db.get(collection, id), null);
+    assert.equal(originals.has(objectKey), false);
+    assert.equal(mirrors.has(objectKey), true);
+
+    available = true;
+    if (retry === 'maintenance') await retryPendingPdfDeletions(env);
+    else assert.equal((await removeRecord(env, 'experience', id)).status, 200);
+    await assert.rejects(removeRecord(env, 'experience', id), { status: 404 });
+    assert.equal(mirrors.has(objectKey), false);
+    assert.equal(await db.get(collection, id), null);
+    assert.equal((await db.auditPage()).items.filter(item => item.recordId === id).length, 1);
+  });
+}
+
+test('manual offer issuance waits for the browser PDF archive before adding an employee', async () => {
+  const { applyOfferAction, offersCollection } = await import('../worker/offers');
+  const { env } = stand_in();
+  env.FIREBASE_PROJECT_ID = 'demo-ah-portal';
+  env.OFFER_ISSUANCE_ENABLED = 'true';
+  const db = database(env);
+  const id = 'manual-offer-archive';
+  const code = 'AH-EMP-PDF-TEST';
+  const timestamp = new Date().toISOString();
+  const employee = {
+    code, id: 'pending-offer-person', name: 'Offer Archive Test', status: 'Active',
+    title: 'Associate', department: 'Operations', location: 'Srinagar', manager: 'Sample Manager',
+    project: 'Unassigned', joiningDate: '2026-12-20', compensation: { model: 'fixed', base: 1000000, housing: 0, allowances: 0 },
+  };
+  await db.commit([{ collection: offersCollection, id, data: {
+    id, employee, employeePending: true, letterDate: '2026-12-18', state: 'draft',
+    template: 'offer-v2', createdAt: timestamp, updatedAt: timestamp, createdBy: admin.uid,
+  } }]);
+  let available = false;
+  env.DOCUMENTS = {
+    async head() { return null; },
+    async put(_key: string, _bytes: ArrayBuffer, options: { customMetadata: Record<string, string> }) {
+      if (!available) throw new Error('Temporary archive outage');
+      return { customMetadata: options.customMetadata };
+    },
+  } as unknown as R2Bucket;
+  const request = new Request('https://portal.test/api/offers/' + id + '/action');
+  const reserved = await applyOfferAction(env, request, admin, id, 'approve-and-issue');
+  assert.equal(reserved.state, 'issuing');
+  assert.equal(await db.get('portalEmployees', code), null);
+  const bytes = new TextEncoder().encode(`%PDF-1.7\nAH-STAMP:${id}:offer-v2\n`.padEnd(1024, ' '));
+  const upload = { bytes: bytes.buffer, sha256: createHash('sha256').update(bytes).digest('hex') };
+  await assert.rejects(applyOfferAction(env, request, admin, id, 'issue', upload), /Temporary archive outage/);
+  assert.equal(await db.get('portalEmployees', code), null);
+  available = true;
+  const issued = await applyOfferAction(env, request, admin, id, 'issue', upload);
+  assert.equal(issued.state, 'issued');
+  assert.equal(issued.employee.id, code);
+  assert.equal(issued.employeePending, undefined);
+  assert.equal((await db.issuedDocuments(code)).items[0]?.id, id);
+});
 
 test('employee deletion rolls back when payroll locks immediately before it commits', async () => {
   const period = '2026-12';
@@ -707,8 +898,11 @@ test('database backup captures audit, attendance metadata and empty collections 
   assert.deepEqual(snapshot.portalMeta[0].data, history);
   assert.deepEqual(snapshot.portalEmployees, []);
   assert.deepEqual(snapshot.portalAudit[0].data, { at: '2026-11-10', actor: 'admin', action: 'test', recordId: 'audit-id', detail: null });
-  sqlite.prepare("INSERT INTO records (collection,id,snapshot,sort_at) VALUES ('portalMeta','too-large',?,'2026-11-10')")
-    .run(JSON.stringify('a'.repeat(4 * 1024 * 1024)));
+  const insert = sqlite.prepare("INSERT INTO records (collection,id,snapshot,sort_at) VALUES ('portalMeta',?,?,'2026-11-10')");
+  const payload = JSON.stringify('a'.repeat(1024 * 1024));
+  for (let index = 0; index < 6; index++) insert.run('backup-fixture-' + index, payload);
+  assert.equal((await db.backupSnapshot(backupCollections))?.portalMeta.length, 7);
+  for (let index = 6; index < 12; index++) insert.run('backup-fixture-' + index, payload);
   assert.equal(await db.backupSnapshot(backupCollections), null);
 });
 
@@ -738,9 +932,10 @@ test('the JioFiber retainership requires a reference and a positive target and r
   const input = { ...record.input, monthlyActivationTarget: 290, monthlyBase: 1_250_000 };
   assert.equal(moduleSchemas.agreements.safeParse(input).success, true);
   const manual = { ...input, particulars: { ...input.particulars!, code: '' } };
-  assert.equal(moduleSchemas.agreements.safeParse(manual).success, true);
+  assert.equal(moduleSchemas.agreements.safeParse(manual).success, false);
+  assert.equal(moduleSchemas.agreements.safeParse({ ...manual, employeeId: 'linked-employee' }).success, true);
   assert.equal(moduleSchemas.agreements.safeParse({ ...manual, position: 'Sales Manager' }).success, false);
-  for (const invalid of [{ agreementReference: undefined }, { monthlyActivationTarget: 0 }, { monthlyActivationTarget: 1.5 }, { monthlyBase: 0 }]) {
+  for (const invalid of [{ agreementReference: undefined }, { monthlyActivationTarget: 0 }, { monthlyActivationTarget: 9 }, { monthlyActivationTarget: 10.5 }, { monthlyBase: 0 }]) {
     assert.equal(moduleSchemas.agreements.safeParse({ ...input, ...invalid }).success, false);
   }
   const { agreementSection } = await import('../documents/templates');
@@ -761,4 +956,34 @@ test('the JioFiber retainership requires a reference and a positive target and r
   assert.match(pdf.acceptance, /^Retainer Acceptance Declaration:/);
   assert.equal(pdf.settlement.length, 1);
   assert.equal(moduleSchemas.agreements.safeParse(sampleAgreement('HR / Talent Acquisition').input).success, true);
+});
+
+
+test('JioFiber confirmation payouts use the eligibility floor, precise proration and above-target incentive', async () => {
+  const { verifiedActivationPayout } = await import('../documents/jioFiberConfirmationPdf');
+  const examples = [[0, 0], [9, 0], [10, 25_641], [250, 641_026], [390, 1_000_000], [391, 1_003_000], [500, 1_330_000]];
+  for (const [activations, expected] of examples) {
+    assert.equal(verifiedActivationPayout(activations, 390, 1_000_000), expected);
+  }
+  assert.equal(verifiedActivationPayout(10, 290, 1_250_000), 43_103);
+  assert.equal(verifiedActivationPayout(300, 290, 1_250_000), 1_280_000);
+});
+
+test('archive verification detects damaged bytes and repairs from an intact mirror', async () => {
+  const { checkArchivePdf, repairPdf } = await import('../worker/archive');
+  const intact = new TextEncoder().encode('%PDF- test copy');
+  const damaged = new TextEncoder().encode('%PDF- damaged copy');
+  const checksum = Buffer.from(await crypto.subtle.digest('SHA-256', intact)).toString('hex');
+  const bucket = (initial: Uint8Array<ArrayBuffer>) => {
+    let bytes = initial;
+    return {
+      get: async () => ({ arrayBuffer: async () => bytes.buffer, customMetadata: { sha256: checksum, template: 'fixture' } }),
+      put: async (_key: string, data: ArrayBuffer) => { bytes = new Uint8Array(data); },
+    } as unknown as R2Bucket;
+  };
+  const env = { DOCUMENTS: bucket(damaged), BACKUPS: bucket(intact) } as Env;
+  assert.equal((await checkArchivePdf(env.DOCUMENTS, 'fixture.pdf', checksum)).status, 'damaged');
+  assert.equal(await repairPdf(env, 'fixture.pdf', checksum), 'restored-main');
+  assert.equal((await checkArchivePdf(env.DOCUMENTS, 'fixture.pdf', checksum)).status, 'intact');
+  assert.equal(await repairPdf(env, 'fixture.pdf', checksum), 'ok');
 });

@@ -26,30 +26,37 @@ export function zipWriter(now = new Date()) {
   let directorySize = 0;
   const header = (size: number) => { const bytes = new Uint8Array(size); return { bytes, view: new DataView(bytes.buffer) }; };
 
-  function add(file: ZipFile) {
-    const name = text.encode(file.name);
-    const nextOffset = offset + 30 + name.length + file.data.length;
+  function addHeader(filename: string, size: number, crc: number) {
+    const name = text.encode(filename);
+    const nextOffset = offset + 30 + name.length + size;
     const nextDirectorySize = directorySize + 46 + name.length;
     if (name.length > 0xffff || directory.length >= 0xfffe || nextOffset + nextDirectorySize + 22 >= max32) {
       throw new Error('The ZIP exceeds its supported size. Contact support for a larger export.');
     }
-    const crc = crc32(file.data);
     const local = header(30 + name.length);
     local.view.setUint32(0, 0x04034b50, true); local.view.setUint16(4, 20, true); local.view.setUint16(6, 0x0800, true);
     local.view.setUint16(8, 0, true); local.view.setUint16(10, time, true); local.view.setUint16(12, day, true);
-    local.view.setUint32(14, crc, true); local.view.setUint32(18, file.data.length, true); local.view.setUint32(22, file.data.length, true);
+    local.view.setUint32(14, crc, true); local.view.setUint32(18, size, true); local.view.setUint32(22, size, true);
     local.view.setUint16(26, name.length, true); local.view.setUint16(28, 0, true); local.bytes.set(name, 30);
 
     const entry = header(46 + name.length);
     entry.view.setUint32(0, 0x02014b50, true); entry.view.setUint16(4, 20, true); entry.view.setUint16(6, 20, true); entry.view.setUint16(8, 0x0800, true);
     entry.view.setUint16(10, 0, true); entry.view.setUint16(12, time, true); entry.view.setUint16(14, day, true);
-    entry.view.setUint32(16, crc, true); entry.view.setUint32(20, file.data.length, true); entry.view.setUint32(24, file.data.length, true);
+    entry.view.setUint32(16, crc, true); entry.view.setUint32(20, size, true); entry.view.setUint32(24, size, true);
     entry.view.setUint16(28, name.length, true); entry.view.setUint32(42, offset, true); entry.bytes.set(name, 46);
     directory.push(entry.bytes);
 
     offset = nextOffset;
     directorySize = nextDirectorySize;
-    return [local.bytes, file.data];
+    return local.bytes;
+  }
+
+  function add(file: ZipFile) {
+    return [addHeader(file.name, file.data.length, crc32(file.data)), file.data];
+  }
+
+  function addBlob(name: string, data: Uint8Array<ArrayBuffer>) {
+    return [addHeader(name, data.length, crc32(data)) as BlobPart, new Blob([data])];
   }
 
   function finish() {
@@ -59,7 +66,7 @@ export function zipWriter(now = new Date()) {
     end.view.setUint32(12, directorySize, true); end.view.setUint32(16, offset, true);
     return [...directory, end.bytes];
   }
-  return { add, finish };
+  return { add, addBlob, finish };
 }
 
 export function buildZip(files: ZipFile[], now = new Date()): Uint8Array {

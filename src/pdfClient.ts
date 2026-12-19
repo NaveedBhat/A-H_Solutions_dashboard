@@ -37,8 +37,9 @@ export async function documentBrand() {
   return { logo, fonts: [regular, bold] as const };
 }
 
-export async function companyStamp(user: User): Promise<Uint8Array> {
-  return new Uint8Array(await (await request(user, '/brand/stamp')).arrayBuffer());
+export async function companyStamp(user: User, telecaller = false): Promise<Uint8Array> {
+  const path = telecaller ? '/brand/stamp?module=political-survey-telecaller' : '/brand/stamp';
+  return new Uint8Array(await (await request(user, path)).arrayBuffer());
 }
 
 /** The published wording of every document. Never skipped: an official copy must always use the wording that is currently approved. */
@@ -79,7 +80,7 @@ const hex = (buffer: ArrayBuffer) => Array.from(new Uint8Array(buffer), byte => 
 export async function finishIssue<T extends Offer | ModuleRecord>(user: User, doc: PdfDocument): Promise<T> {
   const [signature, stamp, wording] = await Promise.all([
     request(user, '/brand/signature').then(async response => new Uint8Array(await response.arrayBuffer())),
-    companyStamp(user),
+    companyStamp(user, doc.kind === 'module' && doc.record.module === 'political-survey-telecaller'),
     publishedWording(user),
   ]);
   const bytes = await buildPdf(doc, false, signature, wording, stamp);

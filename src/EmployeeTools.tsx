@@ -1,22 +1,14 @@
 import { useState, type ChangeEvent } from 'react';
 import type { User } from 'firebase/auth';
 import { ChevronDown, Download, FileSpreadsheet, Upload } from 'lucide-react';
-import { employeeSchema, type Employee } from '../shared/domain';
+import { employeeSchema } from '../shared/domain';
 import { api } from './client';
 import { downloadCsv, parseCsv } from './csv';
 import { ReportButton } from './ReportButton';
 
 const heading = ['Employee ID', 'Name', 'Job title', 'Department', 'Location', 'Manager', 'Project', 'Joining date (YYYY-MM-DD)', 'Status',
   'Pay model (fixed or target)', 'Base salary per month (INR)', 'Housing per month (INR)', 'Other allowances per month (INR)', 'Incentive per month (INR)', 'Monthly target (activations)'];
-const rupees = (paise: number) => String(paise / 100);
 const toPaise = (value: string) => Math.round(Number(value.replace(/,/g, '').trim() || '0') * 100);
-
-function rowOf(employee: Employee) {
-  const pay = employee.compensation;
-  return [employee.code, employee.name, employee.title, employee.department, employee.location, employee.manager, employee.project, employee.joiningDate, employee.status,
-    pay.model, rupees(pay.base), pay.model === 'fixed' ? rupees(pay.housing) : '', pay.model === 'fixed' ? rupees(pay.allowances) : '',
-    pay.model === 'target' ? rupees(pay.incentive) : '', pay.model === 'target' ? String(pay.monthlyTarget) : ''];
-}
 
 function employeeFrom(cells: string[]) {
   const [code, name, title, department, location, manager, project, joiningDate, status, model, base, housing, allowances, incentive, target] = cells.map(cell => cell.trim());

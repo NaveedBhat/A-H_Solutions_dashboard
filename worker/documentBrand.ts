@@ -39,13 +39,14 @@ export async function loadIssuanceSignature(env: Env, draft: boolean): Promise<U
   return signature;
 }
 
-export async function loadCompanyStamp(env: Env, draft = false): Promise<Uint8Array | undefined> {
+export async function loadCompanyStamp(env: Env, draft = false, telecaller = false): Promise<Uint8Array | undefined> {
   if (draft) return undefined;
   const key = env.COMPANY_STAMP_KEY || 'private/stamps/company-v1.png';
   if (!/^private\/stamps\/[a-z0-9-]+\.png$/.test(key)) {
     throw new HttpError(503, 'The company stamp is misconfigured. Ask an administrator to check it, then retry.');
   }
-  const object = await env.DOCUMENTS.get(key);
+  const override = telecaller ? await env.DOCUMENTS.get('private/stamps/political-survey-telecaller.png') : null;
+  const object = override ?? await env.DOCUMENTS.get(key);
   if (!object || object.size > 2 * 1024 * 1024) {
     throw new HttpError(503, 'The company stamp is unavailable. Ask an administrator to restore it, then retry.');
   }

@@ -1,11 +1,14 @@
 import { fieldSurveySchema, telecallerSchema } from './fieldSurvey';
 import type { OfficeClockWindow } from './officeClock';
 import { z } from 'zod';
+import { isTlRegister } from './staffAccess';
 import { identifier, label, type DocumentVersion, type Employee, type OfferState, type Role, type Staff } from './domain';
 
 const date = z.iso.date();
 const notes = z.string().trim().max(900);
 export const reportRoles = ['FSC', 'TL', 'ASM'] as const;
+// Keep merchant revisits available for a future release.
+export const showGooglePayRevisitReports = false;
 export const reportActivities = ['JioFiber activations', 'GPay merchant revisits'] as const;
 export const attendanceStatuses = ['Present', 'Absent', 'Half Day', 'Late', 'Leave'] as const;
 export const attendanceWorkLocations = ['Office', 'Work from home', 'Field / client site'] as const;
@@ -55,10 +58,13 @@ const project = z.object({
 export const governmentAgreementRole = 'Operation Head (Government Projects)';
 export const allGovernmentProjectsId = 'all-government-projects';
 export const allGovernmentProjectsLabel = 'All Government Projects (A&H Solutions)';
+export const pendingAgreementReference = 'Assigned-on-save';
+export const jioFiberTeamLeadDesignation = 'Team Lead';
 export const jioFiberRetainerRole = 'JioFiber Telecalling Retainership';
-export const jioFiberRetainerDesignation = 'JioFiber Telecaller';
+export const jioFiberRetainerDesignation = 'Telecalling Executive';
 export const jioFiberRetainerWorkMode = 'Work From Home';
 export const jioFiberRetainerMonthlyPaise = 1_000_000;
+export const minimumVerifiedActivations = 10;
 export const agreementRoles = ['Project Manager', 'Relationship Manager', 'Sales Manager', 'Full Stack Web Developer', 'HR / Talent Acquisition', 'Operation Head (Government Projects)', jioFiberRetainerRole] as const;
 export type AgreementRole = typeof agreementRoles[number];
 export const agreementTemplateCollection = 'portalAgreementTemplates';
@@ -70,7 +76,7 @@ export const agreementCompensationSchema = z.object({
   basicSalary: paise.optional(), hraAmount: paise.optional(), specialAllowance: paise.optional(),
   pfTreatment: z.enum(['applicable', 'not applicable']).optional(),
   privateEligibleCount: nonnegative.optional(), governmentEligibleCount: nonnegative.optional(),
-  monthlyActivationTarget: nonnegative.min(1).optional(),
+  monthlyActivationTarget: nonnegative.min(minimumVerifiedActivations).optional(),
   payoutNotes: notes.optional(), achievedPerformance: paise.optional(), targetGrossProfit: paise.optional(),
 });
 export type AgreementCompensation = z.infer<typeof agreementCompensationSchema>;
@@ -84,7 +90,7 @@ export const designationTemplateSchema = z.object({
   !['Project Manager', 'Relationship Manager', 'Sales Manager'].includes(position) || compensation.baseline > 0,
 { message: 'Enter a baseline greater than zero.' }).refine(({ position, compensation }) =>
   position !== jioFiberRetainerRole || (compensation.monthlyBase > 0 && Boolean(compensation.monthlyActivationTarget)),
-{ message: 'Enter positive monthly compensation and a monthly activation target.' });
+{ message: 'Enter positive monthly compensation and a monthly activation target of at least 10.' });
 export type DesignationTemplateInput = z.infer<typeof designationTemplateSchema>;
 export type DesignationTemplate = DesignationTemplateInput & { id: string; createdAt: string; createdBy: string };
 
@@ -132,16 +138,19 @@ export const moduleSchemas = {
     { message: 'Select a team role for Google Pay Revisit only.' }),
   agreements: z.object({
     employeeId: identifier.optional(), particulars: agreementParticularsSchema.extend({ code: z.union([identifier, z.literal('')]) }).optional(),
-    customDesignation: label.optional(), projectId: identifier, date, position: z.enum(agreementRoles),
+    customDesignation: label.optional(), projectId: identifier.optional(), date, position: z.enum(agreementRoles),
     agreementReference: z.string().trim().min(1).max(80).regex(/^[A-Za-z0-9][A-Za-z0-9/._-]*$/).optional(),
     ...agreementCompensationSchema.shape,
   }).refine(value => value.employeeId || value.particulars, { message: 'Enter the employee details or select an existing employee.' })
-    .refine(value => value.position === jioFiberRetainerRole || !value.particulars || Boolean(value.particulars.code),
+    .refine(value => value.position === jioFiberRetainerRole || Boolean(value.projectId),
+      { path: ['projectId'], message: 'Select an assigned project.' })
+    .refine(value => !value.particulars || Boolean(value.particulars.code)
+      || (value.position === jioFiberRetainerRole && Boolean(value.employeeId)),
       { path: ['particulars', 'code'], message: 'Enter an employee ID.' })
     .refine(value => value.position !== jioFiberRetainerRole || Boolean(value.agreementReference),
       { path: ['agreementReference'], message: 'Enter the retainership agreement reference.' })
     .refine(value => value.position !== jioFiberRetainerRole || (value.monthlyBase > 0 && Boolean(value.monthlyActivationTarget)),
-      { path: ['monthlyActivationTarget'], message: 'Enter positive monthly compensation and a monthly activation target.' }),
+      { path: ['monthlyActivationTarget'], message: 'Enter positive monthly compensation and a monthly activation target of at least 10.' }),
   payslips: z.object({
     employeeId: identifier, period: payrollPeriod, workDays: z.number().int().min(1).max(31),
     presentHalfDays: z.number().int().min(0).max(62), achieved: z.number().int().min(0).max(20000),
@@ -189,6 +198,7 @@ export function canReadModule(key: ModuleKey, role: Role, uid = '') {
   if (role === 'admin') return true;
   if (role === 'hr') return key !== 'credentials' && key !== 'payslips';
   if (role === 'payroll') return key === 'payslips';
+  if (role === 'tl') return isTlRegister(key);
   return key === 'projects' || key === 'government' || key === 'reports';
 }
 export function canCreateModule(key: ModuleKey, role: Role) {

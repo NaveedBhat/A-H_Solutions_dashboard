@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { identifier, label, roleSchema, type Staff } from '../shared/domain';
 import type { ModuleRecord } from '../shared/modules';
-import { staffPortalRoles, type StaffAccount, type StaffProject } from '../shared/staffAccess';
+import { isStaffPortalRole, staffPortalRoles, type StaffAccount, type StaffProject } from '../shared/staffAccess';
 import { findOrCreateStaffIdentity, staffIdentityEmails } from './credentials';
 import { database, type Database, type Write } from './database';
 import type { Env } from './environment';
@@ -78,8 +78,8 @@ export async function staffAccess(request: Request, env: Env, actor: Staff, id?:
   if (previous.role !== account.role || previous.active !== account.active) {
     throw new HttpError(409, 'This account changed. Refresh the list and try again.');
   }
-  if (role !== account.role && role !== 'admin' && role !== 'hr') {
-    throw new HttpError(400, 'Staff access can only be assigned to Admin or HR.');
+  if (role !== account.role && !isStaffPortalRole(role)) {
+    throw new HttpError(400, 'Staff access can only be assigned to Admin, HR, or TL.');
   }
   if (project && (role !== 'field' || account.projectIds.length)) {
     throw new HttpError(400, 'Only unassigned field staff can receive an initial project here.');

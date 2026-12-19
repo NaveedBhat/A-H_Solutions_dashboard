@@ -1,10 +1,11 @@
 import { useId, type KeyboardEvent } from 'react';
-import { staffPortalRoles as roles, type StaffPortalRole as LoginRole } from '../shared/staffAccess';
+import { staffPortalRoles as roles, staffPortalTabs, type StaffPortalRole as LoginRole } from '../shared/staffAccess';
 export type { StaffPortalRole as LoginRole } from '../shared/staffAccess';
 
-const details: Record<LoginRole, { label: string; summary: string }> = {
-  admin: { label: 'Admin', summary: 'Manage staff access, review operations, and approve and issue official documents.' },
-  hr: { label: 'HR', summary: 'Manage employee records and prepare offers and agreements for approval.' },
+const summaries: Record<LoginRole, string> = {
+  admin: 'Manage staff access, review operations, and approve and issue official documents.',
+  hr: 'Manage employee records and prepare offers and agreements for approval.',
+  tl: 'View daily attendance, performance tracking, Jio Fiber Reports, and leave requests.',
 };
 
 export function LoginRoles({ selected, onSelect }: { selected: LoginRole; onSelect: (role: LoginRole) => void }) {
@@ -29,11 +30,11 @@ export function LoginRoles({ selected, onSelect }: { selected: LoginRole; onSele
       {roles.map((role, index) => <button type="button" role="tab" key={role} id={`${id}-tab-${role}`}
         aria-selected={selected === role} aria-controls={`${id}-panel-${role}`}
         tabIndex={selected === role ? 0 : -1} onClick={() => onSelect(role)} onKeyDown={event => navigate(event, index)}>
-        {details[role].label}
+        {staffPortalTabs[role]}
       </button>)}
     </div>
     {roles.map(role => <p role="tabpanel" key={role} id={`${id}-panel-${role}`} aria-labelledby={`${id}-tab-${role}`}
-      hidden={selected !== role} tabIndex={selected === role ? 0 : -1}>{details[role].summary}</p>)}
+      hidden={selected !== role} tabIndex={selected === role ? 0 : -1}>{summaries[role]}</p>)}
     <p className="login-role-note">Sign in with your assigned staff account.</p>
   </div>;
 }

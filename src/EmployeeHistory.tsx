@@ -1,13 +1,18 @@
 import { useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { compensationSummary, formatMoney, type Employee, type EmploymentChange, type ProjectAssignment } from '../shared/domain';
+import { compensationSummary, engagementPayLabels, formatMoney, type Employee, type EmploymentChange, type ProjectAssignment } from '../shared/domain';
 import type { ModuleRecord } from '../shared/modules';
 import { api } from './client';
 import { moduleStateLabels } from './moduleCatalog';
 
 type History = { changes: EmploymentChange[]; assignments: ProjectAssignment[]; attendance: ModuleRecord<'attendance'>[] };
 const day = (value: string) => new Date(value).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' });
-const pay = (employee: Employee) => '₹' + formatMoney(compensationSummary(employee.compensation).monthlyTotal);
+function pay(employee: Employee) {
+  const engagement = employee.manualEngagementPay;
+  return engagement
+    ? `₹${formatMoney(engagement.amount)} · ${engagementPayLabels[engagement.model]}`
+    : `₹${formatMoney(compensationSummary(employee.compensation).monthlyTotal)} monthly · ${employee.compensation.model === 'fixed' ? 'Fixed' : 'Target-based'}`;
+}
 const employmentFields = [
   ['name', 'Name'], ['title', 'Role'], ['department', 'Department'], ['manager', 'Manager'],
   ['location', 'Location'], ['joiningDate', 'Joining date'], ['status', 'Status'],
@@ -32,8 +37,9 @@ export function EmployeeHistory({ user, employee }: { user: User; employee: Empl
         const changes = employmentFields.filter(([key]) => before && before[key] !== item.after[key]);
         return <li key={item.id}><div><strong>{before ? 'Profile updated' : 'Profile created'}</strong>
           {changes.map(([key, label]) => <span key={key}>{label} from {before?.[key]} to {item.after[key]}</span>)}
-          {(!before || JSON.stringify(before.compensation) !== JSON.stringify(item.after.compensation)) &&
-            <span>Monthly compensation {before ? pay(before) + ' to ' : ''}{pay(item.after)} · {item.after.compensation.model === 'fixed' ? 'Fixed' : 'Target-based'}</span>}
+          {(!before || JSON.stringify(before.compensation) !== JSON.stringify(item.after.compensation)
+            || JSON.stringify(before.manualEngagementPay) !== JSON.stringify(item.after.manualEngagementPay)) &&
+            <span>Compensation {before ? pay(before) + ' to ' : ''}{pay(item.after)}</span>}
         </div><small>{day(item.changedAt)}</small></li>;
       })}</ul> : <p className="empty">No profile changes have been recorded.</p>}
     </details>

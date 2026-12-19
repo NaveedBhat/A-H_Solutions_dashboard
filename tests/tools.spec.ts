@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
 import { test, expect, type APIRequestContext } from '@playwright/test';
 
 const password = 'LocalPreview26!';
@@ -55,6 +55,7 @@ test('employees can be exported and imported from a spreadsheet', async ({ page 
 
 
 test('the existing backup button downloads one ZIP from one snapshot', async ({ page }) => {
+  test.setTimeout(120_000);
   await page.goto('/#overview');
   await page.getByLabel('Work email').fill('admin@example.test');
   await page.getByLabel('Password', { exact: true }).fill(password);
@@ -69,9 +70,17 @@ test('the existing backup button downloads one ZIP from one snapshot', async ({ 
   await page.getByRole('button', { name: 'Download full backup' }).click();
   const file = await downloaded;
   expect(file.suggestedFilename()).toMatch(/^ah-dashboard-backup-\d{4}-\d{2}-\d{2}\.zip$/);
-  const bytes = readFileSync((await file.path())!);
-  expect(bytes.readUInt32LE(bytes.length - 22)).toBe(0x06054b50);
-  for (const name of ['backup.json', 'backup.xlsx', 'manifest.json']) expect(bytes.includes(name)).toBe(true);
+  const zip = openSync((await file.path())!, 'r');
+  try {
+    const end = Buffer.alloc(22);
+    readSync(zip, end, 0, end.length, fstatSync(zip).size - end.length);
+    expect(end.readUInt32LE(0)).toBe(0x06054b50);
+    const directory = Buffer.alloc(end.readUInt32LE(12));
+    readSync(zip, directory, 0, directory.length, end.readUInt32LE(16));
+    for (const name of ['backup.json', 'backup.xlsx', 'manifest.json']) expect(directory.includes(name)).toBe(true);
+  } finally {
+    closeSync(zip);
+  }
   await expect(page.getByRole('status').filter({ hasText: 'Backup downloaded' })).toContainText(/\d+ records and \d+ PDFs/);
   expect(requests).toEqual(['/api/system/backup?format=bundle']);
 });

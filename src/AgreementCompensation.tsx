@@ -28,7 +28,7 @@ export const compensationTemplates: Record<Role, { description: string; heading:
     fields: ['recruitmentScope', 'privateRate', 'governmentRate', 'privateEligibleCount', 'governmentEligibleCount'],
   },
   [jioFiberRetainerRole]: {
-    description: 'Target-linked retainership · WFH · ZTP ₹1L',
+    description: 'Performance-based payout · Work from home',
     heading: 'JioFiber Telecalling Target Compensation & Verification',
     fields: ['monthlyBase', 'monthlyActivationTarget'],
   },
@@ -57,7 +57,8 @@ export function compensationDefaults(role: Role, saved?: Terms) {
       return [key, String(initialField(field, saved))];
     }
     if (key === 'profitShare' && role === 'Project Manager') return [key, '20'];
-    if (key === 'monthlyBase' && role === jioFiberRetainerRole) return [key, String(jioFiberRetainerMonthlyPaise / 100)];
+    if (role === jioFiberRetainerRole && key === 'monthlyBase') return [key, String(jioFiberRetainerMonthlyPaise / 100)];
+    if (role === jioFiberRetainerRole && key === 'monthlyActivationTarget') return [key, '390'];
     if (role === 'Relationship Manager' || role === 'Sales Manager') {
       if (key === 'monthlyBase') return [key, '20000'];
       if (key === 'multiplier') return [key, '2.5'];
@@ -79,8 +80,8 @@ export function collectCompensation(role: Role, amounts: Record<string, string>,
   }));
 }
 
-export function AgreementCompensation({ role, amounts, changeAmount, templateOnly = false }: {
-  role: Role; amounts: Record<string, string>; changeAmount: (key: string, value: string) => void; templateOnly?: boolean;
+export function AgreementCompensation({ role, amounts, changeAmount, templateOnly = false, teamLead = false }: {
+  role: Role; amounts: Record<string, string>; changeAmount: (key: string, value: string) => void; templateOnly?: boolean; teamLead?: boolean;
 }) {
   const headingId = useId();
   const government = role === 'Operation Head (Government Projects)';
@@ -116,7 +117,8 @@ export function AgreementCompensation({ role, amounts, changeAmount, templateOnl
     </div>;
     const field = compensation.find(item => item.key === key)!;
     const fieldLabel = key === 'monthlyBase' && government ? 'Base Retainer / Salary (INR, 0 if Profit-Only)'
-      : key === 'monthlyBase' && retainership ? 'Target-Linked Monthly Compensation (INR)'
+      : key === 'monthlyBase' && retainership ? (teamLead ? 'Monthly payout at team target (INR)' : 'Target-Linked Monthly Compensation (INR)')
+      : key === 'monthlyActivationTarget' && teamLead ? 'Monthly team activation target'
       : key === 'profitShare' && !projectManager ? 'Commission / profit share (%)'
       : key === 'monthlyBase' && metrics ? `Target payout at ${metrics.multiplierLabel} (INR)` : field.label;
     if (key === 'pfTreatment') return <fieldset className="agreement-role-picker agreement-pf-picker agreement-wide" key={key}>
@@ -141,13 +143,19 @@ export function AgreementCompensation({ role, amounts, changeAmount, templateOnl
   const cardClass = ['agreement-card', developer && 'agreement-salary-card', retainership && 'agreement-retainership-card']
     .filter(Boolean).join(' ');
   return <section className={cardClass} aria-labelledby={headingId}>
-        <h3 id={headingId}>{government ? 'Government Projects Compensation (Fixed 35% Share)' : template.heading}{developer && ' (No Multipliers)'}</h3>
+        <h3 id={headingId}>{government ? 'Government Projects Compensation (Fixed 35% Share)' : teamLead ? 'JioFiber Team Lead Target Compensation & Verification' : template.heading}{developer && ' (No Multipliers)'}</h3>
         {projectManager && <div className="agreement-total"><strong>No fixed monthly salary</strong><span>Payout eligibility starts above the 1× baseline</span></div>}
         <div className="form-grid">{visibleFields(role, templateOnly).map(compensationField)}
           {government && <label>Net Profit Share (Fixed %)<input readOnly value="35% (Fixed — All Gov. Projects)"/></label>}
           {retainership && <div className="agreement-total agreement-wide"><div>
+            <strong>{teamLead ? 'Verified team activation payout' : 'Verified activation payout'}</strong>
+            <span>{teamLead
+              ? 'Payment starts at 10 officially verified team activations. Payout is proportional up to the monthly team target, with ₹30 per verified team activation above it.'
+              : 'Payment starts at 10 officially verified activations. Payout is proportional up to the monthly target, with ₹30 per verified activation above it.'}</span>
+          </div></div>}
+          {retainership && <div className="agreement-total agreement-wide"><div>
             <strong>Official Backend Report Rule & ZTP Enforcement</strong>
-            <span>Only the official backend report received from the client/backend is valid for actual activation count; personal sheets are strictly for self-maintenance only. Fake onboarding or fake/AI screenshots trigger Zero Tolerance Policy (ZTP) with zero payout and up to ₹1,00,000 claim/penalty.</span>
+            <span>Only the official backend report received from the client/backend is valid for actual activation count; personal sheets are strictly for self-maintenance only. Fake onboarding or fake/AI screenshots trigger Zero Tolerance Policy (ZTP) with zero payout.</span>
           </div></div>}
           <label className="agreement-wide">{retainership ? 'Additional Engagement Notes (Optional)' : developer ? 'Salary / Remarks Note (Optional)' : projectManager ? 'Custom Payout Notes (Optional)' : 'Additional Compensation Notes (Optional)'}
             <textarea name="payoutNotes" value={amount('payoutNotes')} onChange={event => changeAmount('payoutNotes', event.target.value)} rows={developer ? 1 : 2} maxLength={900}

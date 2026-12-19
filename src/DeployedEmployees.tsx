@@ -7,6 +7,7 @@ import { api, type PageResult } from './client';
 import { fetchAll, saveFile } from './csv';
 import { useDelete } from './DeleteRecord';
 import { PortalSelect } from './PortalSelect';
+import { EmployeePicker } from './EmployeePicker';
 import { Empty, shortDate, SkeletonTable, useLoad } from './ui';
 
 function EmployeeEditor({ record, user, onCancel, onSaved }: {
@@ -16,6 +17,12 @@ function EmployeeEditor({ record, user, onCancel, onSaved }: {
   useEffect(() => { heading.current?.focus(); }, []);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [employeeId, setEmployeeId] = useState(record?.employeeId);
+  const [person, setPerson] = useState({
+    name: record?.name ?? '', phone: record?.phone ?? '', joiningDate: record?.joiningDate ?? '',
+    department: record?.department ?? '', location: record?.location ?? '',
+  });
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -31,8 +38,9 @@ function EmployeeEditor({ record, user, onCancel, onSaved }: {
     setSaving(true);
     setError('');
     try {
+      const fields = { ...parsed.data, employeeId: employeeId ?? null };
       await api<DeployedEmployee>(user, deployedEmployeesPath + (record ? '/' + record.id : ''),
-        record ? { revision: record.revision, fields: parsed.data } : parsed.data);
+        record ? { revision: record.revision, fields } : fields);
       onSaved();
     } catch (failure) {
       setError((failure as Error).message);
@@ -47,12 +55,25 @@ function EmployeeEditor({ record, user, onCancel, onSaved }: {
         </div>
       <button className="icon-button" type="button" aria-label="Close employee form" disabled={saving} onClick={onCancel}><X size={18}/></button>
     </header>
+    {employeeId ? <div className="deployed-employee-link">
+      <span>Linked to Employees</span>
+      <button type="button" className="button small" disabled={saving} onClick={() => setEmployeeId(undefined)}>Unlink employee</button>
+    </div> : <div>
+      <span>Existing employee (optional)</span>
+      <EmployeePicker user={user} label="Existing employee" required={false} activeOnly={false} onSelect={employee => {
+        setEmployeeId(employee.id);
+        setPerson({
+          name: employee.name, phone: employee.phone || person.phone, joiningDate: employee.joiningDate,
+          department: employee.department, location: employee.location,
+        });
+      }}/>
+    </div>}
     <fieldset className="form-grid deployed-employee-fields deployed-employee-details" disabled={saving}>
-      <label>Name<input name="name" defaultValue={record?.name} placeholder="e.g. Amina Dar" maxLength={120} required/></label>
-      <label>Phone number<input name="phone" type="tel" defaultValue={record?.phone} placeholder="e.g. 0194 234 5678" maxLength={32} required/></label>
-      <label>Date of joining<input name="joiningDate" type="date" defaultValue={record?.joiningDate} required/></label>
-      <label>Department<input name="department" defaultValue={record?.department} placeholder="e.g. Operations" maxLength={120} required/></label>
-      <label>Location<input name="location" defaultValue={record?.location} maxLength={120} placeholder="e.g. Srinagar" required/></label>
+      <label>Name<input name="name" value={person.name} onChange={event => setPerson({ ...person, name: event.target.value })} placeholder="e.g. Amina Dar" maxLength={120} required/></label>
+      <label>Phone number<input name="phone" type="tel" value={person.phone} onChange={event => setPerson({ ...person, phone: event.target.value })} placeholder="e.g. 0194 234 5678" maxLength={32} required/></label>
+      <label>Date of joining<input name="joiningDate" type="date" value={person.joiningDate} onChange={event => setPerson({ ...person, joiningDate: event.target.value })} required/></label>
+      <label>Department<input name="department" value={person.department} onChange={event => setPerson({ ...person, department: event.target.value })} placeholder="e.g. Operations" maxLength={120} required/></label>
+      <label>Location<input name="location" value={person.location} onChange={event => setPerson({ ...person, location: event.target.value })} maxLength={120} placeholder="e.g. Srinagar" required/></label>
     </fieldset>
     <fieldset className="form-grid deployed-employee-fields deployed-employee-pay" disabled={saving}>
       <div className="portal-select-field"><span>Compensation Model</span>
@@ -150,7 +171,7 @@ export default function DeployedEmployees({ user }: { user: User }) {
             <tbody>{data.items.map(record => {
               const values = [record.phone, shortDate(record.joiningDate), record.department, record.location, record.compensationModel, '₹' + formatMoney(record.salary)];
               return <tr key={record.id}>
-                <td data-label="Employee"><strong>{record.name}</strong></td>
+                <td data-label="Employee"><strong>{record.name}</strong>{record.employeeId && <small>Linked to Employees</small>}</td>
                 {values.map((value, index) => <td key={deployedEmployeeColumns[index + 1]} data-label={deployedEmployeeColumns[index + 1]}>
                   <small className="deployed-cell-label" aria-hidden="true">{deployedEmployeeColumns[index + 1]}</small>{value}
                 </td>)}

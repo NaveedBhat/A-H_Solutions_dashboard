@@ -6,7 +6,7 @@ import { api } from './client';
 import { ReportButton } from './ReportButton';
 import { shortDate } from './ui';
 
-export function AdminLeavePage({ user }: { user: User }) {
+export function AdminLeavePage({ user, canManage }: { user: User; canManage: boolean }) {
   const [requests, setRequests] = useState<LeaveRequest[]>([]);
   const [today, setToday] = useState('');
   const [policy, setPolicy] = useState<LeavePolicy>();
@@ -20,17 +20,17 @@ export function AdminLeavePage({ user }: { user: User }) {
     let live = true;
     void Promise.all([
       api<{ items: LeaveRequest[]; today: string; next: string | null }>(user, '/leave-requests'),
-      api<LeavePolicy>(user, '/leave-policy'),
+      canManage ? api<LeavePolicy>(user, '/leave-policy') : undefined,
     ]).then(([records, settings]) => {
       if (!live) return;
       setRequests(records.items);
       setToday(records.today);
       setNext(records.next);
       setPolicy(settings);
-      setHolidays(settings.holidays.join('\n'));
+      setHolidays(settings?.holidays.join('\n') ?? '');
     }, (failure: Error) => { if (live) setError(failure.message); });
     return () => { live = false; };
-  }, [user]);
+  }, [user, canManage]);
 
   async function run(task: () => Promise<void>) {
     setBusy(true);
@@ -64,7 +64,7 @@ export function AdminLeavePage({ user }: { user: User }) {
       <section className="panel admin-review-panel" aria-labelledby="leave-queue-title">
         <header className="admin-review-panel-head">
           <h2 id="leave-queue-title">Request queue</h2>
-          <p>Approve or decline by the end of the leave date. Unanswered requests are approved the next day.</p>
+          <p>{canManage ? 'Approve or decline by the end of the leave date. Unanswered requests are approved the next day.' : 'View submitted leave requests and their status.'}</p>
         </header>
         {requests.length ? <ul className="admin-review-list">{requests.map(request => {
           const status = leaveStatus(request, today);
@@ -79,7 +79,7 @@ export function AdminLeavePage({ user }: { user: User }) {
               <time dateTime={request.date}>{shortDate(request.date)}</time>
             </div>
             {request.reason && <p className="admin-review-item-note">{request.reason}</p>}
-            {status === 'pending' && <form className="admin-review-decision" onSubmit={event => {
+            {canManage && status === 'pending' && <form className="admin-review-decision" onSubmit={event => {
               event.preventDefault();
               const form = new FormData(event.currentTarget, (event.nativeEvent as SubmitEvent).submitter);
               void run(async () => {
@@ -103,7 +103,7 @@ export function AdminLeavePage({ user }: { user: User }) {
           setRequests(items => [...items, ...result.items]); setNext(result.next);
         })}>Load more</button>}
       </section>
-      <section className="panel admin-review-panel admin-review-policy" aria-labelledby="leave-policy-title">
+      {canManage && <section className="panel admin-review-panel admin-review-policy" aria-labelledby="leave-policy-title">
         <header className="admin-review-panel-head">
           <h2 id="leave-policy-title"><SlidersHorizontal size={17} aria-hidden="true"/> Leave policy</h2>
           <p>Set annual allowances and company holidays. Unpaid leave is available by approval.</p>
@@ -119,7 +119,7 @@ export function AdminLeavePage({ user }: { user: User }) {
             placeholder="YYYY-MM-DD, one date per line"/></label>
           <button className="button primary" disabled={busy}>Save leave policy</button>
         </form> : !error && <p className="admin-review-loading" role="status">Loading leave policy…</p>}
-      </section>
+      </section>}
     </div>
   </div>;
 }

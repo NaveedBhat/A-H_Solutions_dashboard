@@ -5,7 +5,8 @@ import { isLocalDemo } from './environment';
 import { heldSections } from './features';
 import { z } from 'zod';
 import { businessDate, identifier, offerActionSchema, type Employee, type ProjectAssignment, type Staff } from '../shared/domain';
-import { allGovernmentProjectsId, allGovernmentProjectsLabel, governmentAgreementRole, agreementParticulars, agreementRoles, agreementTemplateCollection, designationTemplateSchema, calculatePay, payrollPeriod, attendanceStatuses, attendanceWorkLocations, attendanceElapsedMinutes, canCreateModule, canReadModule, isDocumentModule, isFieldLeader, isModule, milestoneSchema, moduleSchemas, type AttendanceWorkLocation, type DesignationTemplate, type ModuleInput, type ModuleKey, type ModuleRecord } from '../shared/modules';
+import { allGovernmentProjectsId, allGovernmentProjectsLabel, governmentAgreementRole, jioFiberRetainerRole, pendingAgreementReference, agreementParticulars, agreementRoles, agreementTemplateCollection, designationTemplateSchema, calculatePay, payrollPeriod, attendanceStatuses, attendanceWorkLocations, attendanceElapsedMinutes, canCreateModule, canReadModule, isDocumentModule, isFieldLeader, isModule, milestoneSchema, moduleSchemas, type AttendanceWorkLocation, type DesignationTemplate, type ModuleInput, type ModuleKey, type ModuleRecord } from '../shared/modules';
+import { fieldSurveySchema, isSurveyLetterModule, pendingSurveyReference, surveyReferencePrefix, type SurveyLetterModule } from '../shared/fieldSurvey';
 import { officialPdf, readUpload } from './archive';
 import { provisionFieldIdentity } from './credentials';
 import { serverPdf, type Env } from './environment';
@@ -14,6 +15,7 @@ import { body, HttpError, json, noCache } from './http';
 import { applyDocumentAction, modulePdf } from './moduleDocuments';
 import { audit } from './offers';
 import { payrollWrite } from './payrollRuns';
+import { employeeCodeInUse, nextEmployeeCode } from './employees';
 import { reviseDocument } from './documentVersions';
 
 const collection = (key: ModuleKey) => 'portal_' + key;
@@ -73,20 +75,121 @@ function validateAgreement(details: ModuleInput<'agreements'>, project: NonNulla
   if (details.position === 'Project Manager') ensure(details.baseline > 0, 400, 'Enter the project manager baseline.');
 }
 
-async function editedAgreementFields(db: Database, source: ModuleRecord<'agreements'>, fields: unknown, held: readonly string[]) {
+async function editedAgreementFields(db: Database, source: ModuleRecord<'agreements'>, fields: unknown, held: readonly string[], allowEmployeeSelection = false) {
   const input = moduleSchemas.agreements.parse(fields);
-  ensure(input.employeeId === source.input.employeeId, 400, 'The linked employee cannot change on this agreement.');
+  ensure(allowEmployeeSelection || input.employeeId === source.input.employeeId, 400, 'The linked employee cannot change on this agreement.');
   if (input.projectId === allGovernmentProjectsId) {
     ensure(!held.includes('government'), 403, 'The selected project register is coming soon.');
     ensure(input.position === governmentAgreementRole, 400, 'Select a government agreement role.');
     return { input, title: input.particulars?.name ?? source.title, projectId: allGovernmentProjectsId, projectTitle: allGovernmentProjectsLabel, territory: undefined };
   }
+  if (!input.projectId) return { input, title: input.particulars?.name ?? source.title,
+    projectId: undefined, projectTitle: undefined, territory: undefined };
   const project = await projectById(db, input.projectId);
   ensure(project, 404, 'The selected project was not found.');
   ensure(!held.includes(project.module), 403, 'The selected project register is coming soon.');
   validateAgreement(input, project);
   return { input, title: input.particulars?.name ?? source.title,
     projectId: project.id, projectTitle: project.title, territory: project.input.territory };
+}
+
+const surveyReferenceCollections = [collection('field-survey'), collection('political-survey-telecaller')] as const;
+
+async function nextSurveyReference(db: Database, module: SurveyLetterModule, year: string) {
+  const prefix = surveyReferencePrefix(module, year);
+  const next = await db.firstAvailableNumber(
+    `SELECT json_extract(snapshot, '$.input.reference') AS value FROM records
+     WHERE collection IN (?, ?) AND json_extract(snapshot, '$.supersededAt') IS NULL`,
+    prefix, ...surveyReferenceCollections);
+  return prefix + String(next).padStart(3, '0');
+}
+
+const occupiedSurveyReference = 'This reference number is already in use. Enter a different number.';
+
+const surveyReferenceFilter = `collection IN (?, ?) AND upper(json_extract(snapshot, '$.input.reference')) = ?
+  AND json_extract(snapshot, '$.supersededAt') IS NULL AND id <> ? AND id <> ?`;
+
+function surveyReferenceMatch(reference: string, recordId: string, sourceId = '') {
+  return [...surveyReferenceCollections, reference.toUpperCase(), recordId, sourceId] as const;
+}
+
+async function surveyReferenceInUse(db: Database, reference: string, recordId: string, sourceId?: string) {
+  return Boolean(await db.statement(`SELECT 1 FROM records WHERE ${surveyReferenceFilter} LIMIT 1`,
+    ...surveyReferenceMatch(reference, recordId, sourceId)).first());
+}
+
+function guardSurveyReference(db: Database, reference: string, recordId: string, sourceId?: string) {
+  return db.statement(`SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM records WHERE ${surveyReferenceFilter})
+    THEN 1 ELSE json('write-conflict') END`, ...surveyReferenceMatch(reference, recordId, sourceId));
+}
+
+async function saveSurveyReference(db: Database, staff: Staff, module: SurveyLetterModule, record: ModuleRecord<SurveyLetterModule>, revision?: string) {
+  const automatic = record.input.reference === pendingSurveyReference;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const reference = automatic ? await nextSurveyReference(db, module, record.input.date.slice(0, 4)) : record.input.reference;
+    const data = { ...record, input: { ...record.input, reference } };
+    try {
+      await db.commit([
+        { collection: collection(module), id: record.id, updateTime: revision, data },
+        audit(staff, revision ? 'edit-draft' : 'create-' + module, record.id),
+      ], guardSurveyReference(db, reference, record.id, record.replacesId));
+      return json(data, revision ? 200 : 201);
+    } catch (failure) {
+      if (!(failure instanceof WriteConflict)) throw failure;
+      if (!automatic && await surveyReferenceInUse(db, reference, record.id, record.replacesId)) throw new HttpError(409, occupiedSurveyReference);
+      if (revision && (await db.get(collection(module), record.id))?.updateTime !== revision) {
+        throw new HttpError(409, 'This draft changed. Reload it before saving.');
+      }
+    }
+  }
+  throw new HttpError(409, 'The reference could not be assigned. Try saving again.');
+}
+
+const agreementReferenceFilter = `collection = ? AND upper(json_extract(snapshot, '$.input.agreementReference')) = ?
+  AND json_extract(snapshot, '$.supersededAt') IS NULL AND id <> ? AND id <> ?`;
+
+async function nextAgreementReference(db: Database, year: string) {
+  const prefix = `AHS/JF/RET/${year}-`;
+  const next = await db.firstAvailableNumber(
+    `SELECT json_extract(snapshot, '$.input.agreementReference') AS value FROM records
+     WHERE collection = ? AND json_extract(snapshot, '$.supersededAt') IS NULL`,
+    prefix, collection('agreements'));
+  return prefix + String(next).padStart(3, '0');
+}
+
+async function agreementReferenceInUse(db: Database, reference: string, recordId = '', sourceId = '') {
+  return Boolean(await db.statement(`SELECT 1 FROM records WHERE ${agreementReferenceFilter} LIMIT 1`,
+    collection('agreements'), reference.toUpperCase(), recordId, sourceId).first());
+}
+
+function guardAgreementReference(db: Database, reference: string, recordId: string, sourceId = '') {
+  return db.statement(`SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM records WHERE ${agreementReferenceFilter})
+    THEN 1 ELSE json('write-conflict') END`, collection('agreements'), reference.toUpperCase(), recordId, sourceId);
+}
+
+async function saveRetainerAgreement(db: Database, staff: Staff, record: ModuleRecord<'agreements'>, revision?: string) {
+  const requested = record.input.agreementReference!;
+  const automatic = requested === pendingAgreementReference;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const agreementReference = automatic ? await nextAgreementReference(db, record.input.date.slice(0, 4)) : requested;
+    const data = { ...record, input: { ...record.input, agreementReference } };
+    try {
+      await db.commit([
+        { collection: collection('agreements'), id: record.id, updateTime: revision, data },
+        audit(staff, revision ? 'edit-draft' : 'create-agreements', record.id),
+      ], guardAgreementReference(db, agreementReference, record.id, record.replacesId));
+      return json(data, revision ? 200 : 201);
+    } catch (error) {
+      if (!(error instanceof WriteConflict)) throw error;
+      if (!automatic && await agreementReferenceInUse(db, agreementReference, record.id, record.replacesId)) {
+        throw new HttpError(409, occupiedSurveyReference);
+      }
+      if (revision && (await db.get(collection('agreements'), record.id))?.updateTime !== revision) {
+        throw new HttpError(409, 'This draft changed. Reload it before saving.');
+      }
+    }
+  }
+  throw new HttpError(409, 'The reference could not be assigned. Try saving again.');
 }
 
 async function createRecord(request: Request, env: Env, staff: Staff, key: ModuleKey) {
@@ -139,7 +242,10 @@ async function createRecord(request: Request, env: Env, staff: Staff, key: Modul
   if (key === 'attendance' || key === 'performance' || key === 'reports') delete record.employee;
   if (key === 'attendance' && employee) record.attendanceEmployee = { code: employee.code, manager: employee.manager ?? '' };
   if (key === 'reports' && employee) record.reportEmployeeCode = employee.code;
-  if (key === 'payslips' && employee) Object.assign(record, await payslipFields(db, input as ModuleInput<'payslips'>, employee));
+  if (key === 'payslips' && employee) {
+    ensure(!employee.manualEngagementPay, 409, 'Payslips require a regular salary model. This employee uses engagement pay.');
+    Object.assign(record, await payslipFields(db, input as ModuleInput<'payslips'>, employee));
+  }
 
   if (key === 'credentials') {
     ensure(!await db.get('portalStaff', id), 409, 'A field account for this email already exists.');
@@ -155,6 +261,19 @@ async function createRecord(request: Request, env: Env, staff: Staff, key: Modul
       audit(staff, 'provision-field-account', id),
     ]);
     return json(record, 201);
+  }
+  if (isSurveyLetterModule(key)) {
+    const survey = record as ModuleRecord<SurveyLetterModule>;
+    if (employee && survey.input.employeeCode && employee.code.toUpperCase() !== survey.input.employeeCode) {
+      throw new HttpError(409, 'The Employee ID does not match the selected employee.');
+    }
+    if (!employee && survey.input.employeeCode) {
+      ensure(!await employeeCodeInUse(db, survey.input.employeeCode), 409, 'This Employee ID is already in use. Select the existing employee or enter a different ID.');
+    }
+    return saveSurveyReference(db, staff, key, survey);
+  }
+  if (key === 'agreements' && (input as ModuleInput<'agreements'>).position === jioFiberRetainerRole) {
+    return saveRetainerAgreement(db, staff, record as ModuleRecord<'agreements'>);
   }
   const guard = key === 'payslips' ? await payrollWrite(db, (input as ModuleInput<'payslips'>).period, false) : [];
   await db.commit([{ collection: collection(key), id, data: record }, ...guard, audit(staff, 'create-' + key, id)]);
@@ -409,6 +528,39 @@ export async function moduleApi(request: Request, env: Env, staff: Staff) {
   ensure(canReadModule(key, staff.role, staff.uid), 403, 'This register is restricted.');
   ensure(!isFieldLeader(staff) || request.method === 'GET', 403, 'Field leader access is read-only.');
   const db = database(env);
+  if (key === 'agreements' && id === 'next-reference' && !operation && request.method === 'GET') {
+    ensure(canCreateModule(key, staff.role), 403, 'This role cannot create records in this register.');
+    const year = z.string().regex(/^[0-9]{4}$/).parse(url.searchParams.get('year'));
+    return json({ reference: await nextAgreementReference(db, year) });
+  }
+  if (key === 'agreements' && id === 'reference-availability' && !operation && request.method === 'GET') {
+    ensure(canCreateModule(key, staff.role), 403, 'This role cannot create records in this register.');
+    const reference = moduleSchemas.agreements.shape.agreementReference.unwrap().parse(url.searchParams.get('reference'));
+    const exclude = identifier.nullable().parse(url.searchParams.get('exclude')) ?? '';
+    const source = identifier.nullable().parse(url.searchParams.get('source')) ?? '';
+    return json({ occupied: await agreementReferenceInUse(db, reference, exclude, source) });
+  }
+  if (isSurveyLetterModule(key) && id === 'next-reference' && !operation && request.method === 'GET') {
+    ensure(canCreateModule(key, staff.role), 403, 'This role cannot create records in this register.');
+    const year = z.string().regex(/^[0-9]{4}$/).nullable().parse(url.searchParams.get('year'));
+    const [reference, employeeCode] = await Promise.all([
+      year ? nextSurveyReference(db, key, year) : undefined,
+      nextEmployeeCode(db),
+    ]);
+    return json({ reference, employeeCode });
+  }
+  if (isSurveyLetterModule(key) && id === 'reference-availability' && !operation && request.method === 'GET') {
+    ensure(canCreateModule(key, staff.role), 403, 'This role cannot create records in this register.');
+    const reference = fieldSurveySchema.shape.reference.parse(url.searchParams.get('reference'));
+    const exclude = identifier.nullable().parse(url.searchParams.get('exclude')) ?? '';
+    const source = identifier.nullable().parse(url.searchParams.get('source')) ?? undefined;
+    return json({ occupied: await surveyReferenceInUse(db, reference, exclude, source) });
+  }
+  if (isSurveyLetterModule(key) && id === 'employee-code-availability' && !operation && request.method === 'GET') {
+    ensure(canCreateModule(key, staff.role), 403, 'This role cannot create records in this register.');
+    const code = identifier.parse(url.searchParams.get('code')).toUpperCase();
+    return json({ occupied: await employeeCodeInUse(db, code) });
+  }
   if (key === 'attendance' && id === 'monthly' && !operation && request.method === 'GET') {
     ensure(staff.role === 'admin', 403, 'Only administrators can view monthly team attendance.');
     const month = payrollPeriod.parse(url.searchParams.get('month') ?? businessDate().slice(0, 7));
@@ -436,14 +588,16 @@ export async function moduleApi(request: Request, env: Env, staff: Staff) {
       const closed = key === 'attendance' && url.searchParams.get('review') === 'closed';
       const scoped = staff.role === 'field';
       const position = key === 'agreements' ? z.enum(agreementRoles).optional().parse(url.searchParams.get('position') ?? undefined) : undefined;
+      const excludePosition = key === 'agreements' ? z.enum(agreementRoles).optional().parse(url.searchParams.get('excludePosition') ?? undefined) : undefined;
       const view = url.searchParams.get('view');
-      const voided = key === 'agreements' ? view === 'voided' ? true : view === 'current' ? false : undefined : undefined;
+      const voided = key === 'agreements' && view === 'voided' ? true : undefined;
+      const documentHistory = isDocumentModule(key) && (view === 'history' || view === 'current') ? view === 'history' : undefined;
       const phrase = (url.searchParams.get('q') ?? '').trim().slice(0, 60).toLowerCase();
       if (!scoped && !states.length && !filters.project && !filters.from && !filters.to && !attendance && !workLocation && !closed) {
-        return json(await db.list<ModuleRecord>(collection(key), url.searchParams.get('cursor'), { search: phrase, position, voided }));
+        return json(await db.list<ModuleRecord>(collection(key), url.searchParams.get('cursor'), { search: phrase, position, excludePosition, voided, documentHistory }));
       }
       const items = scoped ? await db.query<ModuleRecord>(collection(key), 'projectScope', await visibleProjects(db, staff, heldSections(env)))
-        : await db.find<ModuleRecord>(collection(key), { states, project: filters.project, from: filters.from, to: filters.to, search: phrase, position, voided, attendance, workLocation, closed });
+        : await db.find<ModuleRecord>(collection(key), { states, project: filters.project, from: filters.from, to: filters.to, search: phrase, position, excludePosition, voided, documentHistory, attendance, workLocation, closed });
       return json({ next: null, items: items.filter(record => {
         if (key === 'attendance') {
           const entry = record as ModuleRecord<'attendance'>;
@@ -494,7 +648,11 @@ export async function moduleApi(request: Request, env: Env, staff: Staff) {
       ensure(employee, 404, 'The selected employee was not found.');
       return json({ particulars: agreementParticulars(employee.data), projectId: employee.data.projectId });
     }
-    const needEmployees = !isFieldLeader(staff) && (['reports', 'attendance', 'performance', 'agreements', 'payslips', 'experience', 'field-survey', 'political-survey-telecaller'].includes(key) ||
+    if (staff.role === 'tl' && key === 'performance') {
+      const employees = await db.employeeChoices(employeeCollection, 'performance');
+      return json({ projects: [], employees: employees.map(({ id, label, manager }) => ({ id, label, manager })) });
+    }
+    const needEmployees = staff.role !== 'tl' && !isFieldLeader(staff) && (['reports', 'attendance', 'performance', 'agreements', 'payslips', 'experience', 'field-survey', 'political-survey-telecaller'].includes(key) ||
       (staff.role === 'admin' && (key === 'projects' || key === 'government')));
     const held = heldSections(env);
     const scope = staff.role === 'field' ? await visibleProjects(db, staff, held) : null;
@@ -538,6 +696,7 @@ export async function moduleApi(request: Request, env: Env, staff: Staff) {
     return json({ saved: true });
   }
   if (id && isDocumentModule(key) && operation === 'revision' && request.method === 'POST') {
+    let referenceGuard: D1PreparedStatement | undefined;
     return reviseDocument<ModuleRecord>(request, env, staff, collection(key), identifier.parse(id), async (source, draft, fields) => {
       const replacement: ModuleRecord = {
         ...draft, module: key, title: source.title, employee: source.employee, input: { ...source.input,
@@ -545,9 +704,33 @@ export async function moduleApi(request: Request, env: Env, staff: Staff) {
         ...(source.projectId ? { projectId: source.projectId, projectTitle: source.projectTitle, territory: source.territory } : {}),
         ...(source.payroll ? { payroll: source.payroll, attendanceIds: source.attendanceIds ?? [] } : {}),
       };
-      return fields === undefined ? replacement
-        : { ...replacement, ...await editedAgreementFields(db, source as ModuleRecord<'agreements'>, fields, heldSections(env)) };
-    }, key === 'agreements');
+      if (fields === undefined) return replacement;
+      if (key === 'agreements') {
+        const edited = await editedAgreementFields(db, source as ModuleRecord<'agreements'>, fields, heldSections(env));
+        const reference = edited.input.agreementReference;
+        if (edited.input.position === jioFiberRetainerRole && reference) {
+          ensure(reference !== pendingAgreementReference, 400, 'Enter an agreement reference.');
+          const original = (source.input as ModuleInput<'agreements'>).agreementReference;
+          if (reference.toUpperCase() !== original?.toUpperCase()) {
+            ensure(!await agreementReferenceInUse(db, reference, draft.id, source.id), 409, occupiedSurveyReference);
+            referenceGuard = guardAgreementReference(db, reference, draft.id, source.id);
+          }
+        }
+        return { ...replacement, ...edited };
+      }
+      if (key === 'field-survey' || key === 'political-survey-telecaller') {
+        const input = moduleSchemas[key].parse(fields);
+        ensure(input.employeeId === ('employeeId' in source.input ? source.input.employeeId : undefined), 400, 'The employee cannot change on this letter.');
+        ensure(!source.employee || !input.employeeCode || source.employee.code.toUpperCase() === input.employeeCode, 409, 'The Employee ID does not match the linked employee.');
+        ensure(input.reference !== pendingSurveyReference, 400, 'Enter a reference number.');
+        if (input.reference.toUpperCase() !== (source.input as ModuleInput<SurveyLetterModule>).reference.toUpperCase()) {
+          ensure(!await surveyReferenceInUse(db, input.reference, draft.id, source.id), 409, occupiedSurveyReference);
+          referenceGuard = guardSurveyReference(db, input.reference, draft.id, source.id);
+        }
+        return { ...replacement, input, title: input.title };
+      }
+      throw new HttpError(400, 'This document cannot be edited after issuance.');
+    }, key === 'agreements' || isSurveyLetterModule(key), () => referenceGuard);
   }
   if (id && isDocumentModule(key) && operation === 'edit' && request.method === 'POST') {
     ensure(canCreateModule(key, staff.role), 403, 'This role cannot edit these drafts.');
@@ -558,18 +741,42 @@ export async function moduleApi(request: Request, env: Env, staff: Staff) {
     const command = z.object({ updatedAt: z.iso.datetime(), fields: z.unknown() }).parse(await body(request));
     ensure(command.updatedAt === stored.data.updatedAt, 409, 'This draft changed. Reload it before saving.');
     const input = moduleSchemas[key].parse(command.fields);
-    ensure(input.employeeId === ('employeeId' in stored.data.input ? stored.data.input.employeeId : undefined), 400, 'The employee cannot change on this draft.');
+    const originalEmployeeId = 'employeeId' in stored.data.input ? stored.data.input.employeeId : undefined;
+    const allowEmployeeSelection = !originalEmployeeId && !stored.data.replacesId
+      && (key === 'agreements' || key === 'field-survey' || key === 'political-survey-telecaller');
+    ensure(allowEmployeeSelection || input.employeeId === originalEmployeeId, 400, 'The employee cannot change on this draft.');
     const data: ModuleRecord = { ...stored.data, input, updatedAt: new Date().toISOString() };
+    if (allowEmployeeSelection && input.employeeId) {
+      const employee = await db.get<Employee>(employeeCollection, input.employeeId);
+      ensure(employee, 404, 'The selected employee was not found.');
+      data.employee = employee.data;
+    }
     const guard = [];
     if (key === 'agreements') {
-      Object.assign(data, await editedAgreementFields(db, stored.data as ModuleRecord<'agreements'>, input, heldSections(env)));
+      const edited = await editedAgreementFields(db, stored.data as ModuleRecord<'agreements'>, input, heldSections(env), allowEmployeeSelection);
+      Object.assign(data, edited);
+      const original = (stored.data.input as ModuleInput<'agreements'>).agreementReference;
+      if (edited.input.position === jioFiberRetainerRole && edited.input.agreementReference !== original) {
+        return saveRetainerAgreement(db, staff, data as ModuleRecord<'agreements'>, stored.updateTime);
+      }
     } else if (key === 'payslips') {
       const payslip = moduleSchemas.payslips.parse(input);
       ensure(payslip.period === (stored.data.input as ModuleInput<'payslips'>).period, 400, 'The payroll period cannot change on this draft.');
       Object.assign(data, await payslipFields(db, payslip, stored.data.employee!));
       guard.push(...await payrollWrite(db, payslip.period, Boolean(data.replacesId)));
     } else if (key === 'field-survey' || key === 'political-survey-telecaller') {
-      data.title = moduleSchemas[key].parse(input).title;
+      const survey = moduleSchemas[key].parse(input);
+      ensure(!data.employee || !survey.employeeCode || data.employee.code.toUpperCase() === survey.employeeCode, 409, 'The Employee ID does not match the linked employee.');
+      if (!data.employee && survey.employeeCode) {
+        ensure(!await employeeCodeInUse(db, survey.employeeCode), 409, 'This Employee ID is already in use. Select the existing employee or enter a different ID.');
+      }
+      const originalReference = (stored.data.input as ModuleInput<SurveyLetterModule>).reference;
+      data.title = survey.title;
+      if (survey.reference !== originalReference) {
+        data.input = survey;
+        return saveSurveyReference(db, staff, key, data as ModuleRecord<SurveyLetterModule>, stored.updateTime);
+      }
+      data.input = { ...survey, reference: originalReference };
     } else {
       const experience = moduleSchemas.experience.parse(input);
       ensure(experience.endDate >= stored.data.employee!.joiningDate && experience.date >= experience.endDate, 400, 'Check the joining, relieving and issue dates.');

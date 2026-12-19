@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { ArrowUpRight, CalendarCheck, Clock3, MapPin, Wifi } from 'lucide-react';
+import { showGooglePayRevisitReports } from '../shared/modules';
 import { api } from './client';
 
 const refreshInterval = 30_000;
@@ -54,7 +55,7 @@ export function TodayOperations({ user }: { user: User }) {
     ] : []),
     ...(data.reports ? [
       { label: 'JioFiber activations', value: data.activations, icon: Wifi, href: '#reports' },
-      { label: 'GPay visits', value: data.visits, icon: MapPin, href: '#reports' },
+      ...(showGooglePayRevisitReports ? [{ label: 'GPay visits', value: data.visits, icon: MapPin, href: '#reports' }] : []),
     ] : []),
   ] : [];
 

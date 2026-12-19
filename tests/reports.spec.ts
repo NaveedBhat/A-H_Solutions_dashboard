@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { reportActivities } from '../shared/modules';
+import { jioFiberRetainerRole, reportActivities } from '../shared/modules';
 import { expect, test, type Page } from '@playwright/test';
 
 const password = 'LocalPreview26!';
@@ -36,6 +36,7 @@ test('every page has a clean CSV download', async ({ page }) => {
   const pages: [string, RegExp, string][] = [
     ['#employees', /^AH-Employees-\d{4}-\d{2}-\d{2}\.csv$/, '"Employee ID","Name"'],
     ['#offers', /^AH-Offer-letters-/, '"Employee ID","Employee"'],
+    ['#offers?type=jiofiber', /^AH-JioFiber-Telecalling-Offer-Letters-/, '"Employee ID","Employee"'],
     ['#projects', /^AH-Projects-/, '"Code","Project"'],
     ['#government?records=1', /^AH-Government-projects-/, '"Project","Client"'],
     ['#government', /^AH-Government-project-agreements-/, '"Employee ID","Employee"'],
@@ -46,7 +47,6 @@ test('every page has a clean CSV download', async ({ page }) => {
     ['#political-survey-telecaller', /^AH-Political-Survey-Telecaller-Letters-/, '"Employee ID","Employee","Reference"'],
     ['#leave-requests', /^AH-Leave-requests-/, '"Employee ID","Employee","Leave date"'],
     ['#profile-corrections', /^AH-Profile-corrections-/, '"Employee ID","Employee","Status"'],
-    ['#credentials', /^AH-TL-ASM-credentials-/, '"Name","Role"'],
     ['#attendance', /^AH-Daily-attendance-/, '"Date","Employee ID"'],
     ['#performance', /^AH-Performance-tracking-/, '"Period","Employee ID"'],
     ['#staff-access', /^AH-Staff-access-/, '"Name","Email"'],
@@ -81,7 +81,7 @@ test('the full report is one ZIP with a CSV per page, and the Activity log recor
   const files = unzip(readFileSync((await download.path())!));
   const names = [...files.keys()];
   expect(names[0]).toBe('00-README.txt');
-  for (const part of ['Employees', 'Deployed-Employees', 'Offer-letters', 'Projects', 'Government-projects', 'Agreements', 'Payslips', 'Experience-letters', 'TL-ASM-credentials', 'Daily-attendance',
+  for (const part of ['Employees', 'Deployed-Employees', 'Offer-letters', 'JioFiber-Telecalling-Offer-Letters', 'Projects', 'Government-projects', 'Agreements', 'Payslips', 'Experience-letters', 'TL-ASM-credentials', 'Daily-attendance',
     'Performance-tracking', 'Jio-Fiber-and-GPay-reports', 'Field-Election-Survey-Letters', 'Political-Survey-Telecaller-Letters',
     'Leave-requests', 'Profile-corrections', 'Staff-access', 'Document-wording-history', 'Activity-log']) {
     expect(names.some(name => /^\d\d-/.test(name) && name.endsWith(part + '.csv')), part).toBe(true);
@@ -227,16 +227,9 @@ test('operational CSVs follow the selected day, seven-day range, and calendar mo
   await page.getByLabel('Report month', { exact: true }).fill('2028-01');
   await expect(page.getByRole('button', { name: 'Monthly CSV', exact: true })).toBeDisabled();
 
-  await page.getByRole('button', { name: 'Google Pay Revisit', exact: true }).click();
-  await page.getByRole('group', { name: 'Filter by role' }).getByRole('button', { name: 'FSC', exact: true }).click();
-  await expect(periods.getByRole('button', { name: 'Daily', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  rows = await csv('Daily', 'google-pay-revisit-2028-02-29.csv');
-  expect(rows).toEqual([
-    { ...context('Daily', '2028-02-29', '2028-02-29', 'Google Pay Revisit'), 'Row Type': 'Employee', 'Employee ID': 'QA-CSV',
-      'Team Member / Project Name': 'Sample Agent', 'Team Role': 'FSC', 'Entries Recorded': '1', 'Days Logged': '1', 'Daily Visits': '4' },
-    { ...context('Daily', '2028-02-29', '2028-02-29', 'Google Pay Revisit'), 'Row Type': 'Team Total', 'Employee ID': '',
-      'Team Member / Project Name': 'Daily Team Total', 'Team Role': '', 'Entries Recorded': '1', 'Days Logged': '1', 'Daily Visits': '4' },
-  ]);
+  await expect(page.getByRole('heading', { name: 'Jio Fiber Reports', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Google Pay Revisit', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('group', { name: 'Filter by role' })).toHaveCount(0);
 });
 
 test('the report files match the portal data exactly, with the money adding up', async ({ page, request }) => {
@@ -267,13 +260,15 @@ test('the report files match the portal data exactly, with the money adding up',
     expect(employeeRows[index]).toMatchObject({ 'Employee ID': employee.code, Name: employee.name, Status: employee.status, 'Joining date': employee.joiningDate, 'Base salary per month (INR)': inr(employee.compensation.base) });
   });
 
-  const offers = await all<{ employee: { code: string; manager: string; compensation: Pay }; letterDate: string }>('/offers');
+  const offers = await all<{ employee: { code: string; manager: string; compensation: Pay }; letterDate: string; engagement?: { amount: number } }>('/offers');
   const offerRows = csv('Offer-letters');
   expect(offerRows).toHaveLength(offers.length);
   offers.forEach((offer, index) => {
     const pay = offer.employee.compensation;
     expect(offerRows[index]).toMatchObject({ 'Employee ID': offer.employee.code, Manager: offer.employee.manager, 'Letter date': offer.letterDate,
-      'Monthly fixed pay (INR)': inr(pay.model === 'fixed' ? pay.base + pay.housing + pay.allowances : pay.base), 'Monthly incentive (INR)': inr(pay.model === 'target' ? pay.incentive : 0) });
+      'Monthly fixed pay (INR)': offer.engagement ? '' : inr(pay.model === 'fixed' ? pay.base + pay.housing + pay.allowances : pay.base),
+      'Monthly incentive (INR)': offer.engagement ? '' : inr(pay.model === 'target' ? pay.incentive : 0),
+      'Engagement amount (INR)': offer.engagement ? inr(offer.engagement.amount) : '' });
   });
 
   const payslips = await all<{ input: { period: string; workDays: number; presentHalfDays: number }; payroll: { gross: number; incentive: number; deductions: number; net: number } }>('/modules/payslips');
@@ -296,7 +291,10 @@ test('the report files match the portal data exactly, with the money adding up',
       'Employees assigned': String(employees.filter(employee => employee.projectId === project.id).length) });
   });
 
-  const counts: [string, string][] = [['Agreements', '/modules/agreements'], ['Experience-letters', '/modules/experience'], ['TL-ASM-credentials', '/modules/credentials'], ['Daily-attendance', '/modules/attendance'],
+  const agreementPath = '/modules/agreements?';
+  const counts: [string, string][] = [
+    ['Agreements', agreementPath + new URLSearchParams({ excludePosition: jioFiberRetainerRole })],
+    ['JioFiber-Telecalling-Offer-Letters', agreementPath + new URLSearchParams({ position: jioFiberRetainerRole })], ['Experience-letters', '/modules/experience'], ['TL-ASM-credentials', '/modules/credentials'], ['Daily-attendance', '/modules/attendance'],
     ['Performance-tracking', '/modules/performance'], ['Jio-Fiber-and-GPay-reports', '/modules/reports'],
     ['Field-Election-Survey-Letters', '/modules/field-survey'], ['Political-Survey-Telecaller-Letters', '/modules/political-survey-telecaller'],
     ['Leave-requests', '/leave-requests'], ['Profile-corrections', '/profile-corrections'], ['Government-projects', '/modules/government'], ['Staff-access', '/staff-access']];

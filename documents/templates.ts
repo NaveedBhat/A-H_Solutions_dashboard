@@ -102,9 +102,13 @@ export const templateSections: TemplateSection[] = [
   { id: 'agreement.extra', doc: 'agreement', title: 'Extra clauses (added to every agreement)', help: 'Optional. Each item is a bold heading on the first line and its text below. They appear after the pay and payout clauses.', kind: 'pairs', tags: agreementTags, required: [], defaults: [] },
   { id: 'experience.body', doc: 'experience', title: 'Certificate wording', help: 'Conduct remarks can be customized on the certificate form.', kind: 'paragraphs', tags: ['employeeName', 'employeeCode', 'jobTitle', 'department', 'project', 'joiningDate', 'endDate', 'notes'], required: ['employeeName'],
     defaults: [
-      'This is to certify that {{employeeName}} (Employee ID: {{employeeCode}}) was employed with A&H Solutions from {{joiningDate}} to {{endDate}}. At the time of relieving, they held the position of "{{jobTitle}}" in the {{department}} department, contributing to the {{project}} project.',
+      'This is to certify that {{employeeName}} (Employee ID {{employeeCode}}) was employed by A&H Solutions from {{joiningDate}} to {{endDate}}.',
+      'At the time of relieving, {{employeeName}} held the position of {{jobTitle}} in the {{department}} department and contributed to the {{project}} project.',
+      'In this role, {{employeeName}} carried out the responsibilities assigned to the position and worked with the relevant teams to support day-to-day project operations.',
       '{{notes}}',
-      'We confirm that {{employeeName}} has completed all required handover formalities and stands relieved from our organization effective {{endDate}}. We wish them every success in their future endeavors.',
+      'We confirm that {{employeeName}} completed the required handover formalities and was relieved from service effective {{endDate}}.',
+      'This certificate records the position held and the period of employment with A&H Solutions. For employment verification, please quote the reference number shown above when contacting our HR team.',
+      'We thank {{employeeName}} for their contribution and wish them success in their future endeavours.',
     ] },
 ];
 export const sectionById = (id: string) => templateSections.find(section => section.id === id);

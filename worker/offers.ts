@@ -1,3 +1,4 @@
+import { employeeRecordId } from './employees';
 import { loadCompanyStamp, loadDocumentFonts, loadDocumentLogo, loadIssuanceSignature } from './documentBrand';
 import { checkUploadedPdf, mirrorPdf, preservePdf, type UploadedPdf } from './archive';
 import { HttpError } from './http';
@@ -7,6 +8,7 @@ import { database, WriteConflict } from './database';
 import { publishedTemplates } from './templates';
 import { supersedePrevious } from './documentVersions';
 import { isLocalDemo, serverPdf, type Env } from './environment';
+import { matchIssuedEmployee, newEmployeeWrites } from './issuedEmployee';
 
 export const offersCollection = 'portalOffers';
 /** An Activity log entry, saved together with the change it describes. `detail` is a short note: what changed, or what was deleted. */
@@ -50,10 +52,14 @@ export async function applyOfferAction(env: Env, req: Request, staff: Staff, id:
     throw new HttpError(403, 'Official issuance is disabled until the offer template is approved for production.');
   }
 
+  let enrollment = stored.data.employeePending ? await matchIssuedEmployee(db, stored.data.employee) : undefined;
+  if (enrollment?.employee && enrollment.employee.status !== 'Active') throw new HttpError(409, 'This employee is not active.');
   const approving = stored.data.state === 'draft' || stored.data.state === 'review';
   if (stored.data.state !== 'issuing') {
     const reservation = {
-      ...stored.data, state: 'issuing', issuedAt: now, issuedBy: staff.uid, updatedAt: now,
+      ...stored.data,
+      ...(enrollment?.employee ? { employee: { ...stored.data.employee, code: enrollment.employee.code } } : {}),
+      state: 'issuing', issuedAt: now, issuedBy: staff.uid, updatedAt: now,
       ...(approving ? { approvedBy: staff.uid } : {}),
     };
     try {
@@ -77,18 +83,35 @@ export async function applyOfferAction(env: Env, req: Request, staff: Staff, id:
   const key = `offers/${id}.pdf`;
   const sha256 = await preservePdf(env, key, stored.data.template, async () => uploaded ? uploaded.bytes : offerBytes(env, req, stored.data, false));
   await mirrorPdf(env, key);
-  const offer: Offer = { ...stored.data, state: 'issued', objectKey: key, checksum: sha256, updatedAt: now };
-  try {
-    await db.commit([
-      { collection: offersCollection, id, updateTime: stored.updateTime, data: offer },
-      ...await supersedePrevious(db, offersCollection, offer),
-      audit(staff, 'issued', id),
-    ]);
-  } catch (error) {
-    if (!(error instanceof WriteConflict)) throw error;
-    const latest = await db.get<Offer>(offersCollection, id);
-    if (latest?.data.state === 'issued' && latest.data.checksum === sha256) return latest.data;
-    throw error;
+  const { employeePending, ...reserved } = stored.data;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (enrollment?.employee && enrollment.employee.status !== 'Active') throw new HttpError(409, 'This employee is not active.');
+    const engagement = reserved.engagement;
+    const person = enrollment && !enrollment.employee
+      ? { ...reserved.employee, id: await employeeRecordId(db, reserved.employee.code), revision: crypto.randomUUID(),
+          ...(engagement ? { manualEngagementPay: engagement.model === 'retainer'
+            ? { model: 'retainer' as const, amount: engagement.amount, target: engagement.monthlyTarget }
+            : { model: engagement.model, amount: engagement.amount } } : {}) }
+      : undefined;
+    const offer: Offer = {
+      ...reserved, employee: { ...reserved.employee, id: enrollment?.employee?.id ?? person?.id ?? reserved.employee.id },
+      state: 'issued', objectKey: key, checksum: sha256, updatedAt: now,
+    };
+    try {
+      await db.commit([
+        ...(person ? newEmployeeWrites(staff, person) : []),
+        { collection: offersCollection, id, updateTime: stored.updateTime, data: offer },
+        ...await supersedePrevious(db, offersCollection, offer),
+        audit(staff, 'issued', id),
+      ], enrollment?.guard);
+      return offer;
+    } catch (error) {
+      if (!(error instanceof WriteConflict)) throw error;
+      const latest = await db.get<Offer>(offersCollection, id);
+      if (latest?.data.state === 'issued' && latest.data.checksum === sha256) return latest.data;
+      if (!employeePending || latest?.updateTime !== stored.updateTime || attempt > 0) throw error;
+      enrollment = await matchIssuedEmployee(db, stored.data.employee);
+    }
   }
-  return offer;
+  throw new WriteConflict();
 }

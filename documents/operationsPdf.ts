@@ -6,8 +6,9 @@ import { formatINR, formatLongDate } from './agreementFormat';
 import { drawAgreement, type AgreementPages } from './agreementPdfLayout';
 import { drawLetterhead } from './letterhead';
 import { isSurveyLetterModule, type SurveyLetterModule } from '../shared/fieldSurvey';
+import { renderJioFiberConfirmation } from './jioFiberConfirmationPdf';
 import { renderFieldSurvey } from './fieldSurveyPdf';
-import { details, footer, page as sheet, signatureBlockHeight, signatures, signatureSpacing } from './layout';
+import { details, documentTableRow, employeeDocumentReference, footer, letterOpening, page as sheet, signatureBlockHeight, signatures, signatureSpacing } from './layout';
 
 type Block = { heading?: string; lines: string[] };
 
@@ -141,7 +142,7 @@ export function documentContent(record: ModuleRecord, overrides?: TemplateOverri
       agreement: {
         subtitle: terms.documentSubtitle,
         salutation: `Dear ${person.name === person.name.toUpperCase() ? person.name.toLocaleLowerCase('en-IN').replace(/\b\p{L}/gu, letter => letter.toLocaleUpperCase('en-IN')) : person.name},`,
-        name: person.name,
+        name: person.name, employeeCode: employee?.code || person.code, issueDate: values.issueDate, address: person.address,
         summary,
         opening: overrides?.[opening] ? sectionText(opening, overrides, values).join('\n') : terms.openingParagraph,
         roleTerms: overrides?.[clauses] ? editedClauses(clauses) : terms.page1Clauses.map(clause => ({ heading: clause.title, lines: [clause.body] })),
@@ -165,7 +166,7 @@ export function documentContent(record: ModuleRecord, overrides?: TemplateOverri
   if (!employee) throw new Error('Document is missing its approved employee snapshot.');
   const input = (record as ModuleRecord<'experience'>).input;
   blocks.push({
-    heading: 'TO WHOMSOEVER IT MAY CONCERN',
+    heading: 'TO WHOM IT MAY CONCERN',
     lines: sectionText('experience.body', overrides, { employeeName: employee.name, employeeCode: employee.code, jobTitle: employee.title,
       department: employee.department, project: employee.project, joiningDate: formatLongDate(employee.joiningDate), endDate: formatLongDate(input.endDate),
       notes: input.notes || 'During their tenure with A&H Solutions, they demonstrated commendable professionalism, dedication, and integrity in discharging all assigned duties.' }),
@@ -178,8 +179,12 @@ export function renderOperationsPdf(record: ModuleRecord, logo: Uint8Array, draf
     return renderFieldSurvey(record as ModuleRecord<SurveyLetterModule>, logo, draft, signature, fonts, stamp);
   }
   const doc: TemplateDoc = record.module === 'agreements' ? 'agreement' : 'experience';
+  const agreementRecord = record.module === 'agreements' ? record as ModuleRecord<'agreements'> : undefined;
+  if (agreementRecord?.input.position === jioFiberRetainerRole) {
+    return renderJioFiberConfirmation(agreementRecord, logo, draft, signature, fonts, stamp, templates?.versions.agreement);
+  }
   const content = documentContent(record, templates?.overrides[doc]);
-  const agreement = record.module === 'agreements' ? (record as ModuleRecord<'agreements'>).input : undefined;
+  const agreement = agreementRecord?.input;
   const pdf = createDocument(fonts);
   // Lets the server confirm a browser-built file belongs to exactly this record.
   pdf.setProperties({ keywords: `AH-STAMP:${record.id}:${record.template ?? ''}${record.module === 'payslips' ? '' : ` AH-WORDING:${doc}-${templates?.versions[doc] ?? 0}`}` });
@@ -187,8 +192,11 @@ export function renderOperationsPdf(record: ModuleRecord, logo: Uint8Array, draf
     ...(Object.values(record.input).filter((value): value is string => typeof value === 'string')),
     ...Object.values(agreement?.particulars ?? {}),
     ...Object.values(agreement?.position === jioFiberRetainerRole ? {} : templates?.overrides[doc] ?? {}).flat()]);
-  const left = 19, right = 191;
-  const lineHeight = 5;
+  const { left, right } = sheet;
+  const lineHeight = 3.7;
+  const employee = record.employee!;
+  const input = record.input as { date?: string };
+  const documentDate = formatLongDate(input.date ?? record.createdAt.slice(0, 10));
   let y = 0;
   pdf.setProperties({ title: content.title, author: 'A&H Solutions', subject: record.id });
   pdf.setCreationDate(new Date(record.createdAt));
@@ -199,16 +207,18 @@ export function renderOperationsPdf(record: ModuleRecord, logo: Uint8Array, draf
   function page(first = false) {
     if (!first) pdf.addPage();
     drawLetterhead(pdf, logo, {
-      department: record.module === 'payslips' ? 'HUMAN RESOURCES / PAYROLL' : 'HUMAN RESOURCES / EMPLOYMENT',
-      reference: record.module === 'experience' ? 'Ref: AH/EXP/' + record.employee!.code : 'AH / ' + record.id.slice(0, 12).toUpperCase(),
-      draft,
+      department: 'Connecting Businesses. Empowering Growth.',
+      reference: employeeDocumentReference((record.module === 'experience' ? 'AH/EXP/' : 'AH/PAY/') + record.id.slice(0, 12).toUpperCase(), employee.code),
+      compactReference: true, draft,
     });
-    pdf.setFont(documentFont(pdf), 'bold').setFontSize(20).setTextColor('#102437').text(content.title, left, 42);
-    y = 54;
+    y = 42;
+    if (first) return;
+    pdf.setFont(documentFont(pdf), 'bold').setFontSize(13).setTextColor('#102437').text(content.title, left, 42);
+    y = 52;
   }
   function text(value: string, heading = false) {
     const applyFont = () => pdf.setFont(documentFont(pdf), heading ? 'bold' : 'normal')
-      .setFontSize(heading ? 11 : 10).setTextColor(heading ? '#102437' : '#263646');
+      .setFontSize(heading ? 10 : 9).setTextColor(heading ? '#102437' : '#263646');
     applyFont();
     const lines = pdf.splitTextToSize(value, right - left) as string[];
     if (heading && y + (lines.length + 2) * lineHeight > 265) {
@@ -222,16 +232,10 @@ export function renderOperationsPdf(record: ModuleRecord, logo: Uint8Array, draf
     y += heading ? 2 : 3;
   }
   page(true);
-  const employee = record.employee!;
-  const signatureLimit = sheet.bottom - signatureSpacing - signatureBlockHeight(pdf);
-  const input = record.input as { date?: string };
-  const documentDate = formatLongDate(input.date ?? record.createdAt.slice(0, 10));
-  if (record.module !== 'experience') y = details(pdf, y, [
-    ['Employee', employee.name], ['Employee ID', employee.code],
-    ['Position', employee.title], ['Department', employee.department],
-    ...(record.module === 'payslips' ? [
-      ['Project', employee.project], ['Compensation Model', employee.compensation.model === 'target' ? 'Target-Based' : 'On-Roll'],
-    ] as [string, string][] : []),
+  y = letterOpening(pdf, y, documentDate, employee.name, employee.location, content.title);
+  const signatureLimit = sheet.bottom - signatureSpacing - signatureBlockHeight(pdf, undefined, undefined, !draft && Boolean(stamp));
+  if (record.module === 'payslips') y = details(pdf, y, [
+    ['Position', employee.title], ['Department', employee.department], ['Project', employee.project],
   ]);
 
   if (record.module === 'payslips' && record.payroll) {
@@ -263,24 +267,22 @@ export function renderOperationsPdf(record: ModuleRecord, logo: Uint8Array, draf
 
     const gap = 5;
     const width = (right - left - gap) / 2;
-    const summaryHeight = 41 + (attendance.length + Math.max(earnings.length, deductions.length)) * 5.7;
-    if (y + summaryHeight > signatureLimit) page();
-    function section(title: string, rows: [string, string][], x: number, top: number, sectionWidth: number) {
-      pdf.setFillColor('#edf2f6').roundedRect(x, top, sectionWidth, 7, 1, 1, 'F');
-      pdf.setFont(documentFont(pdf), 'bold').setFontSize(9).setTextColor('#102437').text(title, x + 3, top + 4.8);
-      rows.forEach(([label, value], index) => {
-        const rowY = top + 11 + index * 5.7;
-        pdf.setFont(documentFont(pdf), 'normal').setFontSize(9).setTextColor('#263646').text(label, x + 3, rowY);
-        pdf.setFont(documentFont(pdf), 'bold').text(value, x + sectionWidth - 3, rowY, { align: 'right' });
-        pdf.setDrawColor('#dce3e8').setLineWidth(.2).line(x + 2, rowY + 1.7, x + sectionWidth - 2, rowY + 1.7);
-      });
+    function section(title: string, rows: [string, string][], x: number, top: number, width: number) {
+      const widths = [width * .57, width * .43];
+      for (const [index, cells] of [[title, 'Details'], ...rows].entries()) {
+        const row = documentTableRow(pdf, cells, widths, { header: index === 0, paddingY: 1.05 });
+        row.draw(top, x);
+        top += row.height;
+      }
+      return top + 5;
     }
+    const attendanceHeight = (attendance.length + 1) * 7;
+    const breakdownHeight = (Math.max(earnings.length, deductions.length) + 1) * 9;
+    if (y + attendanceHeight + breakdownHeight + 30 > sheet.bottom) page();
     text(monthLabel + '  |  ' + (fixed ? 'On-Roll' : 'Target-Based'), true);
-    section('Attendance & Performance', attendance, left, y, right - left);
-    y += 9 + attendance.length * 5.7;
-    section('Salary Breakdown', earnings, left, y, width);
-    section('Deductions', deductions, left + width + gap, y, width);
-    y += 9 + Math.max(earnings.length, deductions.length) * 5.7;
+    y = section('Attendance & Performance', attendance, left, y, right - left);
+    y = Math.max(section('Salary Breakdown', earnings, left, y, width),
+      section('Deductions', deductions, left + width + gap, y, width));
     pdf.setFillColor('#102437').roundedRect(left, y, right - left, 12, 2, 2, 'F');
     pdf.setFont(documentFont(pdf), 'bold').setFontSize(10).setTextColor('#ffffff').text('NET PAY', left + 4, y + 7.7);
     pdf.setFontSize(13).setTextColor('#f4d782').text(money(pay.net), right - 4, y + 7.7, { align: 'right' });
@@ -293,7 +295,6 @@ export function renderOperationsPdf(record: ModuleRecord, logo: Uint8Array, draf
       text(note);
     }
   } else {
-    text('Date: ' + documentDate);
     for (const block of content.blocks) {
       pdf.setFont(documentFont(pdf), 'normal').setFontSize(10);
       const bodyLines = block.lines.reduce((total, line) =>
@@ -306,7 +307,7 @@ export function renderOperationsPdf(record: ModuleRecord, logo: Uint8Array, draf
   }
 
   if (y > signatureLimit) page();
-  signatures(pdf, y + signatureSpacing, { image: draft ? undefined : signature, stamp: draft ? undefined : stamp });
+  signatures(pdf, y + signatureSpacing, { image: draft ? undefined : signature, stamp: draft ? undefined : stamp, issueDate: documentDate });
   footer(pdf, { contactDetails: record.module === 'experience' });
   return pdf.output('arraybuffer');
 }

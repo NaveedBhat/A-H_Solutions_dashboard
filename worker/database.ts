@@ -1,6 +1,7 @@
 import { deployedEmployeesCollection } from '../shared/deployedEmployees';
-import type { Offer } from '../shared/domain';
-import type { ModuleRecord } from '../shared/modules';
+import type { DirectoryEmployee, Offer } from '../shared/domain';
+import { documentModules, jioFiberRetainerRole, type ModuleInput, type ModuleRecord } from '../shared/modules';
+import type { StaffPortalRole } from '../shared/staffAccess';
 import { isLocalDemo, type Env } from './environment';
 import { isRoutine } from './auditPolicy';
 
@@ -124,35 +125,88 @@ export function database(env: Env) {
 
   const voidedCondition = (voided: boolean) => "json_extract(snapshot, '$.voidedAt') IS " + (voided ? 'NOT NULL' : 'NULL');
 
-  async function list<T>(collection: string, cursor: string | null = null, options: { state?: string; position?: string; size?: number; staffRoles?: readonly ('admin' | 'hr')[]; search?: string | null; voided?: boolean; employeeFilters?: { model: string | null; status: string | null } } = {}) {
+  const documentHistoryCondition = (history: boolean) => (history ? '' : 'NOT ') + `(
+    COALESCE(json_extract(snapshot, '$.voidedAt'), '') <> ''
+    OR COALESCE(json_extract(snapshot, '$.supersededAt'), '') <> ''
+    OR COALESCE(json_extract(snapshot, '$.replacementId'), '') <> ''
+  )`;
+
+  // Only profiles without fixed monthly pay need an archive lookup. The archive owner index
+  // limits the lookup to each employee's issued records.
+  const employeeEngagementPay = `CASE WHEN json_extract(records.snapshot, '$.compensation.model') = 'fixed'
+    AND COALESCE(json_extract(records.snapshot, '$.compensation.base'), 0)
+      + COALESCE(json_extract(records.snapshot, '$.compensation.housing'), 0)
+      + COALESCE(json_extract(records.snapshot, '$.compensation.allowances'), 0) = 0
+    THEN (
+      SELECT json_object(
+        'model', CASE
+          WHEN document.collection = 'portal_agreements' THEN 'target-linked'
+          WHEN document.collection = 'portal_political-survey-telecaller' THEN 'monthly-salary'
+          ELSE CASE json_extract(document.snapshot, '$.input.paymentBasis')
+            WHEN 'Fixed Stipend' THEN 'stipend' WHEN 'Monthly Salary' THEN 'monthly-salary'
+            WHEN 'Daily Rate' THEN 'daily-rate' WHEN 'Per Survey' THEN 'per-survey' END
+        END,
+        'amount', CASE WHEN document.collection = 'portal_agreements' THEN json_extract(document.snapshot, '$.input.monthlyBase')
+          ELSE json_extract(document.snapshot, '$.input.stipend') END,
+        'target', json_extract(document.snapshot, '$.input.monthlyActivationTarget')
+      )
+      FROM records AS document
+      WHERE document.collection IN (SELECT value FROM json_each(?))
+        AND document.archive_owner = records.id AND document.workflow_state = 'issued'
+        AND COALESCE(json_extract(document.snapshot, '$.voidedAt'), '') = ''
+        AND COALESCE(json_extract(document.snapshot, '$.supersededAt'), '') = ''
+        AND COALESCE(json_extract(document.snapshot, '$.localReference'), 0) = 0
+        AND ((document.collection = 'portal_agreements' AND json_extract(document.snapshot, '$.input.position') = ?
+          AND json_extract(document.snapshot, '$.input.monthlyBase') > 0)
+          OR (document.collection = 'portal_field-survey' AND json_extract(document.snapshot, '$.input.stipend') > 0
+            AND json_extract(document.snapshot, '$.input.paymentBasis') IN ('Fixed Stipend', 'Monthly Salary', 'Daily Rate', 'Per Survey'))
+          OR (document.collection = 'portal_political-survey-telecaller' AND json_extract(document.snapshot, '$.input.stipend') > 0))
+      ORDER BY document.sort_at DESC, document.id DESC LIMIT 1
+    ) ELSE NULL END`;
+
+  async function list<T>(collection: string, cursor: string | null = null, options: { state?: string; position?: string; excludePosition?: string; salaryOffersOnly?: boolean; size?: number; staffRoles?: readonly StaffPortalRole[]; search?: string | null; voided?: boolean; documentHistory?: boolean; employeeFilters?: { model: string | null; status: string | null; payCollections?: string[] } } = {}) {
     const size = options.size ?? PAGE;
     const [at, after] = cursor ? cursor.split('|') : [];
     const state = options.state ? ' AND workflow_state = ?' : '';
     const keyset = cursor && at !== undefined && after !== undefined ? ' AND (sort_at < ? OR (sort_at = ? AND id < ?))' : '';
     const match = searchClause(options.search, collection, options.employeeFilters !== undefined);
     const position = options.position ? " AND json_extract(snapshot, '$.input.position') = ?" : '';
+    const excludePosition = options.excludePosition ? " AND json_extract(snapshot, '$.input.position') IS NOT ?" : '';
     const staffRoles = options.staffRoles?.length
       ? ` AND json_extract(snapshot, '$.role') IN (${options.staffRoles.map(() => '?').join(', ')})` : '';
     const voidedFilter = options.voided === undefined ? '' : ' AND ' + voidedCondition(options.voided);
-    const { model, status } = options.employeeFilters ?? {};
-    const employeeFilter = (model ? " AND json_extract(snapshot, '$.compensation.model') = ?" : '')
+    const salaryOffers = options.salaryOffersOnly
+      ? " AND json_extract(snapshot, '$.engagement') IS NULL AND json_extract(snapshot, '$.employee.compensation.model') IN ('fixed', 'target')" : '';
+    const historyFilter = options.documentHistory === undefined ? '' : ' AND ' + documentHistoryCondition(options.documentHistory);
+    const { model, status, payCollections } = options.employeeFilters ?? {};
+    const payProjection = payCollections?.length ? `, COALESCE(json_extract(snapshot, '$.manualEngagementPay'), ${employeeEngagementPay}) AS engagement_pay` : '';
+    const fixedModel = "json_extract(snapshot, '$.compensation.model')";
+    const payModel = `COALESCE(${payProjection ? "json_extract(engagement_pay, '$.model')" : "json_extract(snapshot, '$.manualEngagementPay.model')"}, ${fixedModel})`;
+    const employeeFilter = (model ? ' AND ' + payModel + ' = ?' : '')
       + (status ? " AND json_extract(snapshot, '$.status') = ?" : '');
-    const values: unknown[] = [collection, ...(options.state ? [options.state] : []), ...(keyset ? [at, at, after] : []), ...match.values, ...(options.position ? [options.position] : []), ...(options.staffRoles ?? []), ...(model ? [model] : []), ...(status ? [status] : []), size + 1];
-    const rows = await run<Row & { sort_at: string; id: string }>(
-      `SELECT snapshot, rev, sort_at, id FROM records WHERE collection = ?${state}${keyset}${match.sql}${position}${staffRoles}${voidedFilter}${employeeFilter}${employeeDemoFilter(collection)}${offerDemoFilter(collection)}${experienceDemoFilter(collection)}${payslipDemoFilter(collection)}${performanceDemoFilter(collection)}${agreementRegisterFilter(collection)}${projectRegisterFilter(collection)} ORDER BY sort_at DESC, id DESC LIMIT ?`, ...values);
+    const values: unknown[] = [...(payProjection ? [JSON.stringify(payCollections), jioFiberRetainerRole] : []), collection, ...(options.state ? [options.state] : []), ...(keyset ? [at, at, after] : []), ...match.values, ...(options.position ? [options.position] : []), ...(options.excludePosition ? [options.excludePosition] : []), ...(options.staffRoles ?? []), ...(model ? [model] : []), ...(status ? [status] : []), size + 1];
+    const rows = await run<Row & { sort_at: string; id: string; engagement_pay?: string | null }>(
+      `SELECT snapshot, rev, sort_at, id${payProjection} FROM records WHERE collection = ?${state}${keyset}${match.sql}${position}${excludePosition}${staffRoles}${voidedFilter}${historyFilter}${salaryOffers}${employeeFilter}${employeeDemoFilter(collection)}${offerDemoFilter(collection)}${experienceDemoFilter(collection)}${payslipDemoFilter(collection)}${performanceDemoFilter(collection)}${agreementRegisterFilter(collection)}${projectRegisterFilter(collection)} ORDER BY sort_at DESC, id DESC LIMIT ?`, ...values);
     const page = rows.slice(0, size);
     const last = page.at(-1);
-    return { items: page.map(row => parse<T>(row)), next: rows.length > size && last ? `${last.sort_at}|${last.id}` : null };
+    return {
+      items: page.map(row => {
+        const item = parse<T>(row);
+        return row.engagement_pay ? { ...item, engagementPay: JSON.parse(row.engagement_pay) as DirectoryEmployee['engagementPay'] } : item;
+      }),
+      next: rows.length > size && last ? `${last.sort_at}|${last.id}` : null,
+    };
   }
 
   /** Full-fidelity export page: each record with its id and ordering time, which cannot be rebuilt from the record alone. */
-  async function dump(collection: string, cursor: string | null = null, size = 200) {
+  async function dump(collection: string, cursor: string | null = null, size = 200, state?: string) {
     if (collection === auditCollection) return dumpAudit(cursor, size);
     const [at, after] = cursor ? cursor.split('|') : [];
     const keyset = cursor && at !== undefined && after !== undefined ? ' AND (sort_at < ? OR (sort_at = ? AND id < ?))' : '';
+    const stateFilter = state ? ' AND workflow_state = ?' : '';
     const rows = await run<Row & { sort_at: string; id: string }>(
-      `SELECT snapshot, rev, sort_at, id FROM records WHERE collection = ?${keyset} ORDER BY sort_at DESC, id DESC LIMIT ?`,
-      collection, ...(keyset ? [at, at, after] : []), size + 1);
+      `SELECT snapshot, rev, sort_at, id FROM records WHERE collection = ?${stateFilter}${keyset} ORDER BY sort_at DESC, id DESC LIMIT ?`,
+      collection, ...(state ? [state] : []), ...(keyset ? [at, at, after] : []), size + 1);
     const page = rows.slice(0, size);
     const last = page.at(-1);
     return { items: page.map(row => ({ id: row.id, sortAt: row.sort_at, data: parse<object>(row) })), next: rows.length > size && last ? `${last.sort_at}|${last.id}` : null };
@@ -160,6 +214,7 @@ export function database(env: Env) {
 
   async function backupSnapshot(collections: readonly string[]) {
     // One SQLite statement gives records and activity entries the same read snapshot.
+    const maxBytes = 12 * 1024 * 1024;
     const rows = await run<{ collection: string; id: string; sort_at: string; snapshot: string; total_bytes: number }>(
       `WITH backup AS (
         SELECT collection, id, sort_at, snapshot FROM records WHERE collection IN (${marks(collections.length)})
@@ -172,7 +227,7 @@ export function database(env: Env) {
       )
       SELECT collection, id, sort_at, CASE WHEN total_bytes <= ? THEN snapshot ELSE '' END AS snapshot, total_bytes
       FROM sized WHERE total_bytes <= ? OR (collection, id) = (SELECT collection, id FROM backup LIMIT 1)`,
-      ...collections, 4 * 1024 * 1024, 4 * 1024 * 1024);
+      ...collections, maxBytes, maxBytes);
     if (rows.length && !rows[0].snapshot) return null;
     const result: Record<string, { id: string; sortAt: string; data: object }[]> =
       Object.fromEntries(collections.map(collection => [collection, []]));
@@ -196,9 +251,10 @@ export function database(env: Env) {
   }
 
   /** Employee dropdown entries without parsing every full snapshot, so large teams stay inside the free CPU limit. */
-  async function employeeChoices(collection: string, details?: 'experience' | 'payslips' | 'performance' | 'attendance') {
+  async function employeeChoices(collection: string, details?: 'experience' | 'payslips' | 'performance' | 'attendance' | 'offers') {
+    const offerEligible = details === 'offers' ? " AND json_extract(snapshot, '$.status') = 'Active'" : '';
     const rows = await run<{ id: string; name: string; code: string; projectId: string | null; model: string; title?: string; joiningDate?: string; project?: string; compensation?: string; manager?: string }>(
-      `SELECT id, json_extract(snapshot,'$.name') AS name, json_extract(snapshot,'$.code') AS code, json_extract(snapshot,'$.projectId') AS projectId, json_extract(snapshot,'$.compensation.model') AS model${details === 'experience' ? ", json_extract(snapshot,'$.title') AS title, json_extract(snapshot,'$.joiningDate') AS joiningDate, json_extract(snapshot,'$.project') AS project" : details === 'payslips' ? ", json_extract(snapshot,'$.compensation') AS compensation" : (details === 'performance' || details === 'attendance') ? ", json_extract(snapshot,'$.manager') AS manager" : ''} FROM records WHERE collection = ?${employeeDemoFilter(collection)} ORDER BY name LIMIT ?`, collection, ALL_LIMIT);
+      `SELECT id, json_extract(snapshot,'$.name') AS name, json_extract(snapshot,'$.code') AS code, json_extract(snapshot,'$.projectId') AS projectId, json_extract(snapshot,'$.compensation.model') AS model${details === 'experience' ? ", json_extract(snapshot,'$.title') AS title, json_extract(snapshot,'$.joiningDate') AS joiningDate, json_extract(snapshot,'$.project') AS project" : details === 'payslips' ? ", json_extract(snapshot,'$.compensation') AS compensation" : (details === 'performance' || details === 'attendance') ? ", json_extract(snapshot,'$.manager') AS manager" : ''} FROM records WHERE collection = ?${employeeDemoFilter(collection)}${offerEligible} ORDER BY name LIMIT ?`, collection, ALL_LIMIT);
     return rows.map(row => ({ id: row.id, label: `${row.name} · ${row.code}`, projectId: row.projectId ?? undefined, model: row.model, ...(details === 'experience' ? { title: row.title, joiningDate: row.joiningDate, project: row.project } : {}),
       ...((details === 'performance' || details === 'attendance') ? { manager: row.manager } : {}),
       ...(row.compensation ? { compensation: JSON.parse(row.compensation) } : {}) }));
@@ -216,15 +272,17 @@ export function database(env: Env) {
   }
 
   /** Register search by state, project and date range, done by the database instead of in memory. */
-  async function find<T>(collection: string, filter: { voided?: boolean; states?: string[]; position?: string; project?: string | null; from?: string | null; to?: string | null; search?: string | null; attendance?: string | null; workLocation?: string | null; closed?: boolean; leaveDate?: string; leaveMonth?: string; limit?: number }) {
+  async function find<T>(collection: string, filter: { voided?: boolean; documentHistory?: boolean; states?: string[]; position?: string; excludePosition?: string; project?: string | null; from?: string | null; to?: string | null; search?: string | null; attendance?: string | null; workLocation?: string | null; closed?: boolean; leaveDate?: string; leaveMonth?: string; limit?: number }) {
     const where = ['collection = ?'];
     const values: unknown[] = [collection];
     if (filter.states?.length) { where.push(`workflow_state IN (${marks(filter.states.length)})`); values.push(...filter.states); }
     if (filter.voided !== undefined) where.push(voidedCondition(filter.voided));
+    if (filter.documentHistory !== undefined) where.push(documentHistoryCondition(filter.documentHistory));
     if (filter.project) { where.push('project_scope = ?'); values.push(filter.project); }
     if (filter.from) { where.push('record_date >= ?'); values.push(filter.from); }
     if (filter.to) { where.push('record_date <= ?'); values.push(filter.to); }
     if (filter.position) { where.push("json_extract(snapshot, '$.input.position') = ?"); values.push(filter.position); }
+    if (filter.excludePosition) { where.push("json_extract(snapshot, '$.input.position') IS NOT ?"); values.push(filter.excludePosition); }
     if (filter.attendance) { where.push("json_extract(snapshot, '$.input.attendance') = ?"); values.push(filter.attendance); }
     if (filter.workLocation) { where.push("json_extract(snapshot, '$.input.workLocation') = ?"); values.push(filter.workLocation); }
     if (filter.closed) where.push("COALESCE(json_extract(snapshot, '$.attendanceClockOpen'), 0) = 0");
@@ -274,8 +332,13 @@ export function database(env: Env) {
     return Number(row?.total ?? 0);
   }
 
-  async function countByState(collection: string, states: string[]) {
-    const [row] = await run<{ total: number }>(`SELECT COUNT(*) AS total FROM records WHERE collection = ? AND workflow_state IN (${marks(states.length)})`, collection, ...states);
+  async function countByState(collection: string, states: string[], position?: string, excludePosition?: string, activity?: ModuleInput<'reports'>['activity']) {
+    const included = position ? " AND json_extract(snapshot, '$.input.position') = ?" : '';
+    const excluded = excludePosition ? " AND json_extract(snapshot, '$.input.position') IS NOT ?" : '';
+    const reportActivity = activity ? " AND json_extract(snapshot, '$.input.activity') = ?" : '';
+    const [row] = await run<{ total: number }>(
+      `SELECT COUNT(*) AS total FROM records WHERE collection = ? AND workflow_state IN (${marks(states.length)})${included}${excluded}${reportActivity}`,
+      collection, ...states, ...(position ? [position] : []), ...(excludePosition ? [excludePosition] : []), ...(activity ? [activity] : []));
     return Number(row?.total ?? 0);
   }
 
@@ -296,7 +359,7 @@ export function database(env: Env) {
   async function issuedDocuments(employeeId: string) {
     const [offers, ...documents] = await Promise.all([
       query<Offer>('portalOffers', 'archiveOwner', [employeeId]),
-      ...['agreements', 'payslips', 'experience', 'field-survey', 'political-survey-telecaller'].map(module => query<ModuleRecord>('portal_' + module, 'archiveOwner', [employeeId])),
+      ...documentModules.map(module => query<ModuleRecord>('portal_' + module, 'archiveOwner', [employeeId])),
     ]);
     return {
       items: offers.sort((a, b) => (b.issuedAt ?? '').localeCompare(a.issuedAt ?? '')),
@@ -351,6 +414,21 @@ export function database(env: Env) {
   /** A raw statement for callers that need to delete in bulk inside the same all-or-nothing save. */
   const statement = (sql: string, ...values: unknown[]) => db.prepare(sql).bind(...values);
 
+  async function firstAvailableNumber(source: string, prefix: string, ...values: string[]) {
+    const offset = prefix.length + 1;
+    const result = await statement(`WITH occupied AS MATERIALIZED (
+      SELECT DISTINCT CAST(substr(upper(value), ?) AS INTEGER) AS number
+      FROM (${source})
+      WHERE upper(value) LIKE ? AND length(value) BETWEEN ? AND ?
+        AND substr(value, ?) NOT GLOB '*[^0-9]*'
+    )
+    SELECT MIN(candidate) AS number
+    FROM (SELECT 1 AS candidate UNION ALL SELECT number + 1 FROM occupied WHERE number > 0)
+    WHERE candidate NOT IN (SELECT number FROM occupied)`,
+    offset, ...values, prefix + '%', offset, prefix.length + 12, offset).first<{ number: number }>();
+    return result?.number ?? 1;
+  }
+
   const employeeCollections = ['portalOffers', 'portal_agreements', 'portal_payslips', 'portal_experience', 'portal_field-survey', 'portal_political-survey-telecaller', 'portal_performance', 'portal_attendance', 'portal_reports'];
   const employeeMatch = `(collection IN (${marks(employeeCollections.length)}) AND (json_extract(snapshot, '$.employee.id') = ? OR json_extract(snapshot, '$.input.employeeId') = ?))
     OR (collection IN ('portalEmployment', 'portalAssignments', 'portalEmployeeLeave', 'portalProfileCorrections') AND employee_owner = ?)`;
@@ -367,12 +445,17 @@ export function database(env: Env) {
   const noMatches = (query: string, ...values: unknown[]) =>
     statement(`SELECT CASE WHEN EXISTS (${query}) THEN json('write-conflict') ELSE 1 END`, ...values);
 
-  function guardEmployeeDeletion(employeeId: string, periods: string[]) {
+  function guardEmployeeDeletion(employeeId: string, periods: string[], pdfKeys: string[]) {
     const scope = employeeScope(employeeId);
-    // A concurrent payslip creation may introduce a period that the deletion did not revision-check.
-    return noMatches(`SELECT 1 FROM records WHERE collection = 'portal_payslips' AND (${scope.sql})
-      AND json_extract(snapshot, '$.voidedAt') IS NULL AND json_extract(snapshot, '$.replacesId') IS NULL
-      AND json_extract(snapshot, '$.input.period') NOT IN (SELECT value FROM json_each(?))`, ...scope.values, JSON.stringify(periods));
+    // Catch documents that started issuing or acquired a PDF since the deletion read the employee's records.
+    return noMatches(`SELECT 1 FROM records WHERE (${scope.sql}) AND (
+      workflow_state = 'issuing'
+      OR (json_extract(snapshot, '$.objectKey') IS NOT NULL
+        AND json_extract(snapshot, '$.objectKey') NOT IN (SELECT value FROM json_each(?)))
+      OR (collection = 'portal_payslips'
+        AND json_extract(snapshot, '$.voidedAt') IS NULL AND json_extract(snapshot, '$.replacesId') IS NULL
+        AND json_extract(snapshot, '$.input.period') NOT IN (SELECT value FROM json_each(?)))
+    )`, ...scope.values, JSON.stringify(pdfKeys), JSON.stringify(periods));
   }
 
   const projectEmployees = "collection = 'portalEmployees' AND json_extract(snapshot, '$.projectId') = ?";
@@ -438,6 +521,6 @@ export function database(env: Env) {
     return Number(result.meta.changes ?? 0);
   }
 
-  return { auditPage, auditSummary, pruneAudit, statement, employeeLinks, removeEmployeeLinks, guardEmployeeDeletion, projectUsage, guardProjectDeletion, employeeChoices, todayOperations, total, issuedSince, get, list, all, query, find, countByState, recentIssued, issuedDocuments, commit, counts, ping, dump, backupSnapshot };
+  return { firstAvailableNumber, auditPage, auditSummary, pruneAudit, statement, employeeLinks, removeEmployeeLinks, guardEmployeeDeletion, projectUsage, guardProjectDeletion, employeeChoices, todayOperations, total, issuedSince, get, list, all, query, find, countByState, recentIssued, issuedDocuments, commit, counts, ping, dump, backupSnapshot };
 }
 export type Database = ReturnType<typeof database>;

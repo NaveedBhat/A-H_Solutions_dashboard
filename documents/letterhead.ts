@@ -8,6 +8,8 @@ export function drawLetterhead(pdf: jsPDF, logo: Uint8Array, details: {
   reference?: string;
   draft: boolean;
   draftLabel?: string;
+  hideHeaderRule?: boolean;
+  compactReference?: boolean;
 }) {
   const pageWidth = pdf.internal.pageSize.getWidth();
   const pageHeight = pdf.internal.pageSize.getHeight();
@@ -30,17 +32,27 @@ export function drawLetterhead(pdf: jsPDF, logo: Uint8Array, details: {
   pdf.setFont(documentFont(pdf), 'bold').setFontSize(9).setTextColor('#102437');
   pdf.text(details.department, right, 17.5, { align: 'right' });
 
+  const departmentWidth = pdf.getTextWidth(details.department);
+  let draftY = 29;
   if (details.reference) {
-    pdf.setFont(documentFont(pdf), 'normal').setFontSize(8).setTextColor('#43566a');
-    const reference = pdf.splitTextToSize(details.reference, 118) as string[];
+    const size = details.compactReference ? 7 : 8;
+    const maxWidth = details.compactReference ? Math.min(118, departmentWidth) : 118;
+    pdf.setFont(documentFont(pdf), 'normal').setFontSize(size).setTextColor('#43566a');
+    const reference = pdf.splitTextToSize(details.reference, maxWidth) as string[];
     pdf.text(reference, right, 22.4, { align: 'right', lineHeightFactor: 1.1 });
+    if (details.compactReference) {
+      const lineHeight = size * 25.4 / 72 * 1.1;
+      draftY = Math.max(draftY, 22.4 + (reference.length - 1) * lineHeight + 4);
+    }
   }
   if (details.draft) {
     pdf.setFont(documentFont(pdf), 'bold').setFontSize(8).setTextColor('#985028');
-    pdf.text(details.draftLabel ?? 'DRAFT', right, 29, { align: 'right' });
+    pdf.text(details.draftLabel ?? 'DRAFT', right, draftY, { align: 'right' });
   }
 
-  pdf.setDrawColor('#b18423').setLineWidth(0.55).line(margin, 32.5, right, 32.5);
+  if (details.hideHeaderRule === false) {
+    pdf.setDrawColor('#b18423').setLineWidth(0.55).line(margin, 32.5, right, 32.5);
+  }
 }
 
 function imageRatio(pdf: jsPDF, image: Uint8Array) {

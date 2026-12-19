@@ -1,4 +1,4 @@
-import { agreementRoles, jioFiberRetainerRole, type ModuleKey, type ModuleRecord } from '../shared/modules';
+import { agreementRoles, jioFiberRetainerRole, minimumVerifiedActivations, type ModuleKey, type ModuleRecord } from '../shared/modules';
 import { businessDate, formatMoney } from '../shared/domain';
 
 export type Field = {
@@ -59,7 +59,7 @@ export const moduleCatalog: Record<ModuleKey, ModuleDisplay> = {
     columns: [{ key: 'period', label: 'Period' }, { key: 'project', label: 'Project' }, { key: 'achievement', label: 'Achievement' }],
   },
   reports: {
-    title: 'Jio Fiber & GPay Reports', description: 'Submit and review JioFiber activations and GPay merchant revisits.',
+    title: 'Jio Fiber Reports', description: 'Submit and review Jio Fiber and AirFiber activations.',
     create: 'New field report',
     fields: [project, date, { key: 'activity', label: 'Activity', choices: ['JioFiber activations', 'GPay merchant revisits'] }, { key: 'completed', label: 'Completed', type: 'number', min: 0 }, notes],
     columns: [{ key: 'date', label: 'Date' }, { key: 'project', label: 'Project' }, { key: 'completed', label: 'Completed' }],
@@ -82,7 +82,7 @@ export const moduleCatalog: Record<ModuleKey, ModuleDisplay> = {
       { ...amount('targetGrossProfit', 'Agreed target override (INR)', 0, ['Relationship Manager']), initial: '', optional: true },
       { ...amount('achievedPerformance', 'Achieved performance (INR, optional)', 0, targetPayoutRoles), initial: '', optional: true },
       { key: 'fallbackProfitPercent', label: 'Fallback profit share above 1× (%)', type: 'number', initial: 15, min: 0, max: 100, roles: ['Project Manager'] },
-      { key: 'monthlyActivationTarget', label: 'Monthly Target (Enter Custom Number)', type: 'number', initial: '', min: 1, optional: true, roles: [jioFiberRetainerRole] },
+      { key: 'monthlyActivationTarget', label: 'Monthly Target (Enter Custom Number)', type: 'number', initial: '', min: minimumVerifiedActivations, optional: true, roles: [jioFiberRetainerRole] },
       { ...notes, key: 'payoutNotes', label: 'Compensation or payout notes' },
       { key: 'recruitmentScope', label: 'Recruitment scope', choices: ['both', 'private', 'government'], roles: ['HR / Talent Acquisition'] },
       amount('privateRate', 'Private placement rate (INR)', 50, ['HR / Talent Acquisition']),

@@ -12,7 +12,7 @@
 Nothing is public: the browser can only call the Worker, which checks the signed-in person's role on every request.
 
 ## Routine
-- **Monthly (put it in a calendar):** Overview → System → **Download full backup**. Store the file somewhere private and separate from Cloudflare (it contains personal and payroll data). The ZIP contains a consistent database snapshot of up to roughly 4 MiB as `backup.json`, an Excel workbook from that snapshot, verified original PDFs, and `manifest.json`. Open the manifest to check for missing or damaged PDFs. For larger databases, use the D1 SQL export (see README).
+- **Monthly (put it in a calendar):** Overview → System → **Download full backup**. Store the file somewhere private and separate from Cloudflare (it contains personal and payroll data). The ZIP contains a consistent database snapshot of up to roughly 12 MiB as `backup.json`, an Excel workbook from that snapshot, verified original PDFs, and `manifest.json`. Open the manifest to check for missing or damaged PDFs. For larger databases, use the D1 SQL export (see README).
 - **After every month-end payroll lock:** download a backup.
 - **Uptime:** point a free monitor at `/api/health` (it returns 200 when the database and storage are reachable, 503 otherwise).
 - **Staff leaving:** Administration → Staff access → Edit access → Revoked. Access ends on their next request. (Field accounts can also be deactivated in Field credentials.)

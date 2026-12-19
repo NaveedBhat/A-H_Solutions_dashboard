@@ -11,10 +11,10 @@ const padding = 3;
 const lineHeight = 4.1;
 const headerHeight = 9;
 const bottom = 189;
-const size = 9.4;
+const size = 8;
 const pixelsPerMillimeter = 12;
 
-function browserText(value: string, width: number, bold: boolean, color: string) {
+function browserText(value: string, width: number, bold: boolean, color: string, centered: boolean) {
   const canvas = document.createElement('canvas');
   const context = canvas.getContext('2d');
   if (!context) throw new Error('The browser could not render the report text.');
@@ -50,10 +50,10 @@ function browserText(value: string, width: number, bold: boolean, color: string)
       canvas.height = Math.ceil(height * pixelsPerMillimeter);
       context.font = font;
       context.fillStyle = color;
-      context.textAlign = 'left';
+      context.textAlign = centered ? 'center' : 'left';
       const firstLetter = /\p{Letter}/u.exec(value)?.[0] ?? '';
       context.direction = /[\p{Script=Arabic}\p{Script=Hebrew}]/u.test(firstLetter) ? 'rtl' : 'ltr';
-      lines.forEach((text, index) => context.fillText(text, 0, (3.6 + index * lineHeight) * pixelsPerMillimeter));
+      lines.forEach((text, index) => context.fillText(text, centered ? lineWidth / 2 : 0, (3.6 + index * lineHeight) * pixelsPerMillimeter));
       return { canvas, height };
     },
   };
@@ -81,18 +81,21 @@ export async function deployedEmployeesPdf(records: readonly DeployedEmployeeFie
     pdf.setFont(font, 'normal').setFontSize(9).setTextColor(colors.slate);
     pdf.text(generated, right, 15, { align: 'right' });
     pdf.text(count, right, 20.5, { align: 'right' });
-    pdf.setDrawColor(colors.gold).setLineWidth(.45).line(margin, 26, right, 26);
-    pdf.setFillColor(colors.navy).rect(margin, headerY, tableWidth, headerHeight, 'F');
-    pdf.setTextColor(colors.white).setFontSize(9);
+    pdf.setFont(font, 'bold').setFontSize(13).setTextColor(colors.navy);
+    pdf.text('Deployed Employees', margin + logoWidth + 5, 17);
+    pdf.setFillColor('#f2f5f7').setDrawColor('#8998a4').setLineWidth(.25);
+    pdf.rect(margin, headerY, tableWidth, headerHeight, 'FD');
+    pdf.setTextColor(colors.navy).setFontSize(8);
     deployedReportHeaders.forEach((label, column) => {
-      const last = column === widths.length - 1;
-      pdf.text(label, last ? right - padding : positions[column] + padding, headerY + 5.9, { align: last ? 'right' : 'left' });
+      if (column) pdf.line(positions[column], headerY, positions[column], headerY + headerHeight);
+      pdf.text(label, positions[column] + (column ? widths[column] / 2 : padding), headerY + 5.6,
+        { align: column ? 'center' : 'left' });
     });
     return headerY + headerHeight;
   }
 
   let y = startPage();
-  values.forEach((row, index) => {
+  values.forEach(row => {
     const cells = row.map((value, column) => {
       const bold = column === 0 || column === widths.length - 1;
       const width = widths[column] - padding * 2;
@@ -100,7 +103,7 @@ export async function deployedEmployeesPdf(records: readonly DeployedEmployeeFie
         verifyDocumentText(pdf, [value]);
       } catch (failure) {
         if (!(failure instanceof UnsupportedDocumentText)) throw failure;
-        return browserText(value, width, bold, colors.navy);
+        return browserText(value, width, bold, colors.navy, column > 0);
       }
       pdf.setFont(font, bold ? 'bold' : 'normal').setFontSize(size);
       return { lines: pdf.splitTextToSize(value, width) as string[], image: undefined };
@@ -110,19 +113,21 @@ export async function deployedEmployeesPdf(records: readonly DeployedEmployeeFie
       pdf.addPage();
       y = startPage();
     }
-    pdf.setFillColor(index % 2 ? colors.alternate : colors.white).rect(margin, y, tableWidth, height, 'F');
-    pdf.setDrawColor(colors.line).setLineWidth(.2).line(margin, y + height, right, y + height);
+    pdf.setFillColor('#ffffff').setDrawColor('#8998a4').setLineWidth(.25);
+    pdf.rect(margin, y, tableWidth, height, 'FD');
     cells.forEach((cell, column) => {
       const x = positions[column] + padding;
+      if (column) pdf.line(positions[column], y, positions[column], y + height);
+      const offset = (height - cell.lines.length * lineHeight) / 2;
       if (cell.image) {
         const { canvas, height } = cell.image();
-        pdf.addImage(canvas, 'PNG', x, y + 2, widths[column] - padding * 2, height);
+        pdf.addImage(canvas, 'PNG', x, y + offset, widths[column] - padding * 2, height);
         return;
       }
       const last = column === widths.length - 1;
       pdf.setFont(font, column === 0 || last ? 'bold' : 'normal').setFontSize(size).setTextColor(colors.navy);
-      cell.lines.forEach((line, index) => pdf.text(line, last ? right - padding : x,
-        y + 5.6 + index * lineHeight, { align: last ? 'right' : 'left' }));
+      cell.lines.forEach((line, index) => pdf.text(line, column ? positions[column] + widths[column] / 2 : x,
+        y + offset + 3.4 + index * lineHeight, { align: column ? 'center' : 'left' }));
     });
     y += height;
   });

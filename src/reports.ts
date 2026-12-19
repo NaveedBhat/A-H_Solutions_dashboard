@@ -1,21 +1,23 @@
+import { canViewLeaveRequests } from '../shared/staffAccess';
 import type { User } from 'firebase/auth';
 import { deployedEmployeesPath, type DeployedEmployee } from '../shared/deployedEmployees';
 import { leaveStatus, type LeaveRequest } from '../shared/employeeLeave';
 import type { ProfileCorrection } from '../shared/employeePortal';
-import { businessDate, compensationSummary, documentStatus, type Employee, type Offer, type Staff } from '../shared/domain';
-import { agreementParticulars, canReadModule, formatWorkedHours, governmentAgreementRole, type ModuleKey, type ModuleRecord } from '../shared/modules';
+import { businessDate, compensationSummary, documentStatus, engagementPayLabels, offerEngagementUnit, type Employee, type Offer, type Staff } from '../shared/domain';
+import { agreementParticulars, canReadModule, formatWorkedHours, governmentAgreementRole, jioFiberRetainerRole, type ModuleKey, type ModuleRecord } from '../shared/modules';
 import { roleNames, type StaffAccount } from '../shared/staffAccess';
 import { api } from './client';
 import { csvText, fetchAll, fileDate, saveFile } from './csv';
 import { deployedReportHeaders } from './deployedEmployeesReport';
 import { moduleStateLabels } from './moduleCatalog';
 import { buildZip } from './zip';
+import { jioFiberOfferTitle } from './offerLetterNavigation';
 
 export type Cell = string | number | null | undefined;
 export type Table = { headers: string[]; rows: Cell[][] };
 
 /** Every report a person can download. One CSV per page, in a clean format; the full report is all of them in one ZIP. */
-export type ReportKey = ModuleKey | 'employees' | 'deployed-employees' | 'offers' | 'government-agreements' | 'leave-requests'
+export type ReportKey = ModuleKey | 'employees' | 'deployed-employees' | 'offers' | 'salary-offers' | 'government-agreements' | 'jiofiber-offer' | 'leave-requests'
   | 'profile-corrections' | 'staff-access' | 'document-wording' | 'activity-log';
 
 // ---- Formatting: one style everywhere ------------------------------------------------------------------------------
@@ -41,6 +43,19 @@ const modules = (user: User, key: ModuleKey, query = '') => fetchAll<ModuleRecor
 const people = (staff: Staff) => staff.role === 'admin' || staff.role === 'hr';
 const employeePortalAdmin = (staff: Staff) => staff.role === 'admin' && staff.employeePortalEnabled === true;
 const readable = (key: ModuleKey) => (staff: Staff, held: readonly string[]) => !held.includes(key) && canReadModule(key, staff.role, staff.uid);
+
+const readableOffers = (staff: Staff, held: readonly string[]) => people(staff) && !held.includes('offers');
+const offerReport = async (user: User, path: string): Promise<Table> => ({
+  headers: ['Employee ID', 'Employee', 'Job title', 'Project', 'Manager', 'Pay model', 'Monthly fixed pay (INR)', 'Monthly incentive (INR)', 'Letter date', 'Status', 'Issued on', 'Version', 'Voided on', 'Void reason', 'Created on', 'Engagement amount (INR)', 'Rate basis'],
+  rows: (await fetchAll<Offer>(user, path)).map(offer => {
+    const pay = compensationSummary(offer.employee.compensation);
+    return [offer.employee.code, offer.employee.name, offer.employee.title, offer.employee.project, offer.employee.manager,
+      offer.engagement ? engagementPayLabels[offer.engagement.model] : offer.employee.compensation.model === 'target' ? 'Target-based' : 'On-roll',
+      offer.engagement ? null : rupees(pay.monthlyFixed), offer.engagement ? null : rupees(pay.monthlyIncentive), offer.letterDate,
+      documentState(offer), indiaTime(offer.issuedAt), offer.version ?? 1, indiaTime(offer.voidedAt), offer.voidReason, indiaTime(offer.createdAt), offer.engagement && rupees(offer.engagement.amount),
+      offer.engagement && offerEngagementUnit(offer.engagement)];
+  }),
+});
 
 const projectColumns = ['Code', 'Project', 'Client', 'Territory', 'Manager', 'Starts on', 'Ends on', 'Stage', 'Status', 'Notes', 'Created on'];
 const projectRow = (record: ModuleRecord<'projects' | 'government'>, status: string) => ['code' in record.input ? record.input.code : '', record.title, record.input.client, record.input.territory, record.input.manager,
@@ -75,16 +90,12 @@ export const reports: Record<ReportKey, Definition> = {
     }),
   },
   offers: {
-    title: 'Offer letters', file: 'Offer-letters', allowed: (staff, held) => people(staff) && !held.includes('offers'),
-    load: async user => ({
-      headers: ['Employee ID', 'Employee', 'Job title', 'Project', 'Manager', 'Pay model', 'Monthly fixed pay (INR)', 'Monthly incentive (INR)', 'Letter date', 'Status', 'Issued on', 'Version', 'Voided on', 'Void reason', 'Created on'],
-      rows: (await fetchAll<Offer>(user, '/offers')).map(offer => {
-        const pay = compensationSummary(offer.employee.compensation);
-        return [offer.employee.code, offer.employee.name, offer.employee.title, offer.employee.project, offer.employee.manager,
-          offer.employee.compensation.model === 'target' ? 'Target-based' : 'On-roll', rupees(pay.monthlyFixed), rupees(pay.monthlyIncentive), offer.letterDate,
-          documentState(offer), indiaTime(offer.issuedAt), offer.version ?? 1, indiaTime(offer.voidedAt), offer.voidReason, indiaTime(offer.createdAt)];
-      }),
-    }),
+    title: 'Offer letters', file: 'Offer-letters', allowed: readableOffers,
+    load: user => offerReport(user, '/offers'),
+  },
+  'salary-offers': {
+    title: 'Current offers', file: 'Offer-letters', allowed: readableOffers, inFullReport: false,
+    load: user => offerReport(user, '/offers?view=current&kind=salary'),
   },
   projects: {
     title: 'Projects', file: 'Projects', allowed: readable('projects'),
@@ -112,7 +123,11 @@ export const reports: Record<ReportKey, Definition> = {
   },
   agreements: {
     title: 'Agreements', file: 'Agreements', allowed: readable('agreements'),
-    load: async user => agreementTable(await modules(user, 'agreements') as ModuleRecord<'agreements'>[]),
+    load: async user => agreementTable(await modules(user, 'agreements', '?' + new URLSearchParams({ excludePosition: jioFiberRetainerRole })) as ModuleRecord<'agreements'>[]),
+  },
+  'jiofiber-offer': {
+    title: jioFiberOfferTitle, file: 'JioFiber-Telecalling-Offer-Letters', allowed: readable('agreements'),
+    load: async user => agreementTable(await modules(user, 'agreements', '?' + new URLSearchParams({ position: jioFiberRetainerRole })) as ModuleRecord<'agreements'>[]),
   },
   'government-agreements': {
     title: 'Government project agreements', file: 'Government-project-agreements', inFullReport: false, allowed: readable('agreements'),
@@ -181,7 +196,7 @@ export const reports: Record<ReportKey, Definition> = {
     }),
   },
   'leave-requests': {
-    title: 'Leave requests', file: 'Leave-requests', allowed: (staff, held) => employeePortalAdmin(staff) && !held.includes('leave-requests'),
+    title: 'Leave requests', file: 'Leave-requests', allowed: (staff, held) => canViewLeaveRequests(staff.role) && staff.employeePortalEnabled === true && !held.includes('leave-requests'),
     load: async user => {
       const today = businessDate();
       return {
@@ -238,7 +253,7 @@ function surveyLetterTable(records: ModuleRecord<'field-survey' | 'political-sur
       'Status', 'Issued on', 'Version', 'Voided on'],
     rows: records.map(record => {
       const input = record.input;
-      return [record.employee?.code ?? input.employeeId, input.title, input.reference, input.position, input.phone, input.email, input.address,
+      return [record.employee?.code ?? input.employeeCode ?? input.employeeId, input.title, input.reference, input.position, input.phone, input.email, input.address,
         input.date, input.startDate, ...('area' in input
           ? [input.joiningDate, input.area, rupees(input.stipend), input.paymentBasis] : [rupees(input.stipend)]),
         documentState(record), indiaTime(record.issuedAt), record.version ?? 1, indiaTime(record.voidedAt)];

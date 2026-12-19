@@ -46,8 +46,8 @@ const agreementExamples: Record<AgreementRole, {
       payoutNotes: 'Submit the monthly candidate report with selection, onboarding and verified attendance records.' },
   },
   [jioFiberRetainerRole]: {
-    code: 'AH-SAMPLE-207', name: 'Rina Shah', project: 'JioFiber Telecalling Project', designation: jioFiberRetainerDesignation,
-    department: 'Telecalling', terms: { monthlyBase: jioFiberRetainerMonthlyPaise, monthlyActivationTarget: 390, agreementReference: 'AHS/JF/RET/2026-SAMPLE' },
+    code: 'AH-EMP-001', name: 'Rina Shah', project: 'JioFiber Telecalling Project', designation: jioFiberRetainerDesignation,
+    department: 'Telecalling', terms: { monthlyBase: jioFiberRetainerMonthlyPaise, monthlyActivationTarget: 390, agreementReference: 'AHS/JF/RET/2026-001' },
   },
   'Operation Head (Government Projects)': {
     code: 'AH-SAMPLE-206', name: 'Ishan Mehta', project: 'Public Service Outreach', designation: 'Government Operations Head',

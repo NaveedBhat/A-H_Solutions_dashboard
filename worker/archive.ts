@@ -43,13 +43,17 @@ export async function readUpload(request: Request): Promise<UploadedPdf> {
 }
 
 /** The server cannot rebuild the PDF on the free plan, so it checks the upload is intact and was built for this exact record. */
-export async function checkUploadedPdf(upload: UploadedPdf, recordId: string, template: string) {
+export async function checkUploadedPdf(upload: UploadedPdf, recordId: string, template: string, employeeCode?: string) {
   const bytes = new Uint8Array(upload.bytes);
   if (bytes.length < 1000 || bytes.length > MAX_PDF) throw new HttpError(413, 'The PDF is the wrong size. Retry issuance.');
   if (String.fromCharCode(...bytes.slice(0, 5)) !== '%PDF-') throw new HttpError(400, 'That file is not a PDF. Retry issuance.');
   if (hex(await crypto.subtle.digest('SHA-256', upload.bytes)) !== upload.sha256) throw new HttpError(400, 'The file was damaged on the way. Retry issuance.');
-  if (!new TextDecoder('latin1').decode(bytes).includes(`AH-STAMP:${recordId}:${template}`)) {
+  const text = new TextDecoder('latin1').decode(bytes);
+  if (!text.includes(`AH-STAMP:${recordId}:${template}`)) {
     throw new HttpError(400, 'This PDF was not built for this document. Retry issuance.');
+  }
+  if (employeeCode && !text.includes(` AH-EMPLOYEE:${employeeCode})`)) {
+    throw new HttpError(409, 'The Employee ID changed while issuing this letter. Retry issuance.');
   }
 }
 
@@ -65,16 +69,24 @@ export async function mirrorPdf(env: Env, key: string) {
   } catch (error) { console.error('PDF backup copy failed', error instanceof Error ? error.name : 'error'); }
 }
 
-/** Compares a record's PDF in both buckets and heals whichever side is missing or damaged, using the other as the source. */
+export async function checkArchivePdf(bucket: R2Bucket | undefined, key: string, checksum: string) {
+  const object = await bucket?.get(key);
+  if (!object) return { status: 'missing' } as const;
+  const bytes = await object.arrayBuffer();
+  if (hex(await crypto.subtle.digest('SHA-256', bytes)) !== checksum) return { status: 'damaged' } as const;
+  return { status: object.customMetadata?.sha256 === checksum ? 'intact' : 'metadata', bytes, metadata: object.customMetadata } as const;
+}
+
+/** Repair uses a copy whose bytes match the checksum recorded at issuance. */
 export async function repairPdf(env: Env, key: string, checksum: string): Promise<'ok' | 'restored-main' | 'restored-copy' | 'lost'> {
-  const [main, copy] = await Promise.all([env.DOCUMENTS.head(key), env.BACKUPS?.head(key)]);
-  const mainGood = main?.customMetadata?.sha256 === checksum;
-  const copyGood = copy?.customMetadata?.sha256 === checksum;
-  if (mainGood && (copyGood || !env.BACKUPS)) return 'ok';
-  const [from, to, result] = mainGood ? [env.DOCUMENTS, env.BACKUPS, 'restored-copy' as const] : copyGood ? [env.BACKUPS, env.DOCUMENTS, 'restored-main' as const] : [undefined, undefined, 'lost' as const];
-  if (!from || !to) return mainGood ? 'ok' : 'lost';
-  const source = await from.get(key);
-  if (!source) return 'lost';
-  await to.put(key, source.body, { httpMetadata: { contentType: 'application/pdf' }, customMetadata: source.customMetadata ?? {} });
-  return result;
+  const main = await checkArchivePdf(env.DOCUMENTS, key, checksum);
+  if (main.status === 'intact' && !env.BACKUPS) return 'ok';
+  const mirror = await checkArchivePdf(env.BACKUPS, key, checksum);
+  if (main.status === 'intact' && mirror.status === 'intact') return 'ok';
+  const source = 'bytes' in main ? main : 'bytes' in mirror ? mirror : undefined;
+  if (!source?.bytes) return 'lost';
+  const options = { httpMetadata: { contentType: 'application/pdf' }, customMetadata: { ...source.metadata, sha256: checksum } };
+  if (main.status !== 'intact') await env.DOCUMENTS.put(key, source.bytes, options);
+  if (env.BACKUPS && mirror.status !== 'intact') await env.BACKUPS.put(key, source.bytes, options);
+  return main.status === 'intact' ? 'restored-copy' : 'restored-main';
 }

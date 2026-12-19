@@ -1,5 +1,6 @@
 import { calendarSettingWrite } from './attendanceCalendar';
 import { z } from 'zod';
+import { canViewLeaveRequests } from '../shared/staffAccess';
 import { businessDate, identifier, type Employee, type Staff } from '../shared/domain';
 import { defaultLeavePolicy, leaveStatus, leaveTypes, type LeavePolicy, type LeaveRequest } from '../shared/employeeLeave';
 import type { OfficeHours } from '../shared/employeePortal';
@@ -49,7 +50,9 @@ export async function employeeLeave(request: Request, db: Database, employee: Em
 }
 
 export async function adminLeave(request: Request, env: Env, staff: Staff, policyRoute: boolean) {
-  if (staff.role !== 'admin') throw new HttpError(403, 'Only administrators can manage leave.');
+  if (staff.role !== 'admin' && (policyRoute || request.method !== 'GET' || !canViewLeaveRequests(staff.role))) {
+    throw new HttpError(403, 'This leave action is restricted.');
+  }
   const db = database(env);
   const guard = db.statement(`SELECT CASE WHEN EXISTS(SELECT 1 FROM records WHERE collection = 'portalStaff' AND id = ?
     AND json_extract(snapshot, '$.role') = 'admin' AND json_extract(snapshot, '$.active') = 1)

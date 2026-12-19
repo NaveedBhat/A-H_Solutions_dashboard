@@ -3,7 +3,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { CalendarDays, ChartNoAxesCombined, Check, ClipboardList, Download, MapPin, Network, Pencil, Plus, Search, Trash2, Users, X } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { businessDate, type Staff } from '../shared/domain';
-import { canCreateModule, isFieldLeader, reportActivities, reportRoles, type ModuleRecord } from '../shared/modules';
+import { canCreateModule, isFieldLeader, reportActivities, reportRoles, showGooglePayRevisitReports, type ModuleRecord } from '../shared/modules';
 import { api } from './client';
 import { downloadCsv, fetchAll } from './csv';
 import type { ModuleOptions } from './ModuleForm';
@@ -230,15 +230,15 @@ export function FieldReports({ user, staff, queue }: { user: User; staff: Staff;
 
   return <div className="field-reports">
     <header className="module-intro employee-intro reports-heading">
-      <div><h1 className="reports-page-title"><ClipboardList size={20} aria-hidden="true"/> Jio Fiber &amp; GPay Reports</h1>
+      <div><h1 className="reports-page-title"><ClipboardList size={20} aria-hidden="true"/> Jio Fiber Reports</h1>
         <p>{revisit ? 'Track Google Pay merchant revisits by team role.' : 'Track Jio Fiber and AirFiber activations.'}</p>
       </div>
-      <div className="reports-controls">
+      {showGooglePayRevisitReports && <div className="reports-controls">
         <div className="reports-segment" role="group" aria-label="Report type">
           <button className="button" aria-pressed={!revisit} disabled={busy} onClick={() => changeReport(false)}><Network size={15} aria-hidden="true"/> Jio Fiber / AirFiber</button>
           <button className="button" aria-pressed={revisit} disabled={busy} onClick={() => changeReport(true)}><MapPin size={15} aria-hidden="true"/> Google Pay Revisit</button>
         </div>
-      </div>
+      </div>}
     </header>
     {queue && <p>Showing logs awaiting approval. <a href="#reports">View all logs</a></p>}
     {error && <p className="error" role="alert">{error}</p>}

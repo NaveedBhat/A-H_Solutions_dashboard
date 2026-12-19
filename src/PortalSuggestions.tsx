@@ -2,12 +2,13 @@ import { useDropdownPlacement } from './useDropdownPlacement';
 import { Search } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 
-export function PortalSuggestions({ label, placeholder, value, choices, valid, onChange }: {
+export function PortalSuggestions({ label, placeholder, value, choices, valid, required = true, onChange }: {
   label: string;
   placeholder: string;
   value: string;
   choices: string[];
   valid: boolean;
+  required?: boolean;
   onChange: (text: string) => void;
 }) {
   const id = useId();
@@ -44,7 +45,7 @@ export function PortalSuggestions({ label, placeholder, value, choices, valid, o
     <span className="search search-picker"><Search aria-hidden="true"/>
       <input ref={input} role="combobox" aria-label={label} aria-autocomplete="list" aria-expanded={open}
         aria-controls={open ? id : undefined} aria-activedescendant={highlighted ? id + '-' + active : undefined}
-        placeholder={placeholder} autoComplete="off" required value={value}
+        placeholder={placeholder} autoComplete="off" required={required} value={value}
         onFocus={() => setFocused(true)} onBlur={() => { setFocused(false); setActive(-1); }}
         onChange={event => { onChange(event.target.value); setFocused(true); setActive(-1); }}
         onKeyDown={event => {

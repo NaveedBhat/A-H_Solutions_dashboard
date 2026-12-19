@@ -12,7 +12,7 @@ export const holdableSections = [
   ['credentials', 'TL / ASM Credentials', 'Accounts for team leaders and area managers'],
   ['attendance', 'Daily attendance', 'Attendance records and corrections'],
   ['performance', 'Performance tracking', 'Targets and achievement by month'],
-  ['reports', 'Jio Fiber & GPay Reports', 'JioFiber activations and GPay revisits'],
+  ['reports', 'Jio Fiber Reports', 'Jio Fiber and AirFiber activations'],
   ['political-survey-telecaller', 'Political Survey Telecaller', 'Telecaller engagement letters'],
   ['leave-requests', 'Leave requests', 'Staff review of employee leave'],
   ['profile-corrections', 'Profile corrections', 'Staff review of employee profile corrections'],

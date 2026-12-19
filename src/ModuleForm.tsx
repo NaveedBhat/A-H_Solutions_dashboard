@@ -57,17 +57,24 @@ type ModuleFormProps = {
   attendanceClock?: AttendanceClock;
   loadBenchmark?: (employeeId: string, period: string) => Promise<Benchmark | null>;
   directAttendanceEdit?: boolean;
-  governmentOnly?: boolean; module: ModuleKey; existing?: ModuleRecord; options?: ModuleOptions; busy: boolean;
-  onSave: (fields: Record<string, unknown>, revisionReason?: string) => void; onCancel: () => void;
+  governmentOnly?: boolean; jioFiberOffer?: boolean; module: ModuleKey; existing?: ModuleRecord; options?: ModuleOptions; busy: boolean;
+  onSave: (fields: Record<string, unknown>) => void; onCancel: () => void;
+  loadSurveyReference?: (year?: string) => Promise<{ reference?: string; employeeCode: string }>;
+  checkSurveyReference?: (reference: string, exclude?: string, source?: string) => Promise<{ occupied: boolean }>;
+  checkSurveyEmployeeCode?: (code: string) => Promise<{ occupied: boolean }>;
+  loadAgreementReference?: (year: string) => Promise<{ reference: string }>;
+  checkAgreementReference?: (reference: string, exclude?: string, source?: string) => Promise<{ occupied: boolean }>;
+  loadAgreementEmployeeCode?: () => Promise<{ code: string }>;
+  checkAgreementEmployeeCode?: (code: string) => Promise<{ occupied: boolean }>;
   loadEmployee?: (id: string) => Promise<AgreementEmployee>;
   createDesignation?: (input: DesignationTemplateInput) => Promise<DesignationTemplate>;
 };
 
-export function ModuleForm({ module, existing, options = noChoices, busy, onSave, onCancel, loadEmployee, createDesignation, governmentOnly, loadBenchmark, attendanceClock, directAttendanceEdit = false }: ModuleFormProps) {
+export function ModuleForm({ module, existing, options = noChoices, busy, onSave, onCancel, loadEmployee, loadSurveyReference, checkSurveyReference, checkSurveyEmployeeCode, loadAgreementReference, checkAgreementReference, loadAgreementEmployeeCode, checkAgreementEmployeeCode, createDesignation, governmentOnly, jioFiberOffer, loadBenchmark, attendanceClock, directAttendanceEdit = false }: ModuleFormProps) {
   if (module === 'agreements' && loadEmployee && createDesignation) return <AgreementForm existing={existing as ModuleRecord<'agreements'> | undefined}
-    governmentOnly={governmentOnly} options={options} busy={busy} loadEmployee={loadEmployee} createDesignation={createDesignation} onSave={onSave} onCancel={onCancel}/>;
-  if (isSurveyLetterModule(module) && loadEmployee) return <FieldSurveyForm module={module}
-    existing={existing as ModuleRecord<SurveyLetterModule> | undefined} options={options} busy={busy} onSave={onSave} onCancel={onCancel} loadEmployee={loadEmployee}/>;
+    governmentOnly={governmentOnly} jioFiberOffer={jioFiberOffer} options={options} busy={busy} loadEmployee={loadEmployee} loadReference={loadAgreementReference} checkReference={checkAgreementReference} loadEmployeeCode={loadAgreementEmployeeCode} checkEmployeeCode={checkAgreementEmployeeCode} createDesignation={createDesignation} onSave={onSave} onCancel={onCancel}/>;
+  if (isSurveyLetterModule(module) && loadEmployee && loadSurveyReference && checkSurveyReference && checkSurveyEmployeeCode) return <FieldSurveyForm module={module}
+    existing={existing as ModuleRecord<SurveyLetterModule> | undefined} options={options} busy={busy} onSave={onSave} onCancel={onCancel} loadEmployee={loadEmployee} loadReference={loadSurveyReference} checkEmployeeCode={checkSurveyEmployeeCode} checkReference={checkSurveyReference}/>;
   if (module === 'payslips') return <PayslipForm existing={existing} options={options} busy={busy} onSave={onSave} onCancel={onCancel}/>;
   if (module === 'credentials') return <CredentialsForm options={options} busy={busy} onSave={onSave}/>;
   if (module === 'attendance') return <AttendanceForm existing={existing as ModuleRecord<'attendance'> | undefined}

@@ -17,8 +17,9 @@ export function footer(pdf: jsPDF, options: { singleRegistration?: boolean; cont
   }
 }
 
-export function employeeDocumentReference(reference: string, employeeCode?: string) {
-  return 'Ref. No.: ' + reference + '   |   Employee ID: ' + (employeeCode || '—');
+export function employeeDocumentReference(reference?: string, employeeCode?: string) {
+  const employeeId = 'Employee ID: ' + (employeeCode || '—');
+  return reference ? 'Ref. No.: ' + reference + '   |   ' + employeeId : employeeId;
 }
 
 export function letterOpening(pdf: jsPDF, y: number, date: string, name: string, location?: string,

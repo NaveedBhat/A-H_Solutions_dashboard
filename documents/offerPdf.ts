@@ -21,7 +21,6 @@ export function renderOffer(offer: Offer, logo: Uint8Array, draft: boolean, sign
   const wording = (id: string) => sectionText(id, templates?.overrides.offer, values);
   verifyDocumentText(pdf, [employee.name, employee.title, employee.department, employee.location, employee.manager, employee.project,
     ...Object.values(templates?.overrides.offer ?? {}).flat()]);
-  const reference = 'AH / ' + offer.id.slice(0, 8).toUpperCase();
   const issueDate = formatLongDate(offer.letterDate);
   const pay = compensationSummary(employee.compensation);
   const lineHeight = 3.7;
@@ -29,14 +28,14 @@ export function renderOffer(offer: Offer, logo: Uint8Array, draft: boolean, sign
   let y = 0;
   let sectionTitle = '';
 
-  pdf.setProperties({ title: 'Offer Cum Appointment Letter', author: 'A&H Solutions', subject: reference });
+  pdf.setProperties({ title: 'Offer Cum Appointment Letter', author: 'A&H Solutions' });
   pdf.setCreationDate(new Date(offer.createdAt));
   pdf.setFileId(offer.id.replaceAll('-', '').slice(0, 32));
 
   function frame(title: string, first = false) {
     sectionTitle = title;
     if (!first) pdf.addPage();
-    drawLetterhead(pdf, logo, { department: 'Connecting Businesses. Empowering Growth.', reference: employeeDocumentReference(reference, employee.code), compactReference: true, draft });
+    drawLetterhead(pdf, logo, { department: 'Connecting Businesses. Empowering Growth.', reference: employeeDocumentReference(undefined, employee.code), compactReference: true, draft });
     y = 42;
     if (first) return;
     pdf.setFont(documentFont(pdf), 'bold').setFontSize(13).setTextColor(navy);

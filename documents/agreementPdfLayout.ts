@@ -39,7 +39,7 @@ export function drawAgreement(pdf: jsPDF, logo: Uint8Array, title: string, data:
   function start(first: boolean) {
     if (!first) pdf.addPage();
     drawLetterhead(pdf, logo, { department: 'Connecting Businesses. Empowering Growth.',
-      reference: employeeDocumentReference(retainer?.reference || ('AH / ' + (sample ? id.slice(7) : id).slice(0, 12).toUpperCase()), data.employeeCode),
+      reference: employeeDocumentReference(retainer?.reference, data.employeeCode),
       compactReference: true, draft,
       draftLabel: sample ? 'SAMPLE / DRAFT' : undefined });
     y = sectionStart;

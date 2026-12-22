@@ -13,6 +13,7 @@ export const holdableSections = [
   ['attendance', 'Daily attendance', 'Attendance records and corrections'],
   ['performance', 'Performance tracking', 'Targets and achievement by month'],
   ['reports', 'Jio Fiber Reports', 'Jio Fiber and AirFiber activations'],
+  ['field-survey', 'Field Election Survey Letter', 'Field survey engagement letters'],
   ['political-survey-telecaller', 'Political Survey Telecaller', 'Telecaller engagement letters'],
   ['leave-requests', 'Leave requests', 'Staff review of employee leave'],
   ['profile-corrections', 'Profile corrections', 'Staff review of employee profile corrections'],

@@ -222,7 +222,6 @@ function canOpenWorkspaceSection(key: string, staff: PortalSession) {
   if (staff.role === 'tl') return isTlRegister(key);
   if (key === 'profile-corrections') return staff.role === 'admin' && (held || Boolean(staff.employeePortalEnabled));
   if (staff.role === 'admin') return true;
-  if (held) return false;
   if (isModule(key)) return canReadModule(key, staff.role, staff.uid);
   return ['overview', 'employees', 'offers', 'settings'].includes(key);
 }
@@ -507,6 +506,7 @@ function Workspace({ user, staff, onSignOut }: { user: User; staff: PortalSessio
   const letterTab = offerLetterTab(section);
   const jioFiberOffer = letterTab?.key === 'jiofiber-offer';
   const sidebarSection = letterTab ? 'offers' : section;
+  const sectionHeld = isSoon(jioFiberOffer ? 'agreements' : section);
   const title = allLinks.find(([key]) => key === sidebarSection)?.[1] ?? 'Overview';
   const localEmployees = employees.items.filter(employee => `${employee.name} ${employee.code} ${employee.title} ${employee.project} ${employee.manager}`.toLowerCase().includes(query.toLowerCase()));
   const initialTemplateDoc = new URLSearchParams(sectionQuery).get('doc') === 'agreement' ? 'agreement' : 'offer';
@@ -558,7 +558,7 @@ function Workspace({ user, staff, onSignOut }: { user: User; staff: PortalSessio
         <div className="identity"><div className="initial" aria-hidden="true">{staff.displayName.charAt(0)}</div><div><strong>{staff.displayName}</strong><small>{roleNames[staff.role]}</small></div><button type="button" className="icon-button topbar-sign-out" aria-label="Sign out" onClick={onSignOut}><LogOut size={18} aria-hidden="true"/></button></div>
       </header>
       <main id="main-content" className="content">
-        {(section !== 'staff-access' && section !== 'leave-requests' && (section !== 'profile-corrections' || !staff.employeePortalEnabled)) && section !== 'attendance' && section !== 'overview' && section !== 'projects' && section !== 'employees' && section !== 'deployed-employees' && !letterTab && section !== 'agreements' && section !== 'experience' && section !== 'letterhead' && section !== 'payslips' && section !== 'performance' && !((section === 'templates' || section === 'audit') && !isSoon(section) && staff.role === 'admin') && !(section === 'reports' && !isSoon(section)) && (section !== 'government' || sectionQuery === 'records=1') && <div className="page-head"><div><p className="eyebrow">HR &amp; Operations</p><h1>{title}</h1></div>
+        {!sectionHeld && (section !== 'staff-access' && section !== 'leave-requests' && (section !== 'profile-corrections' || !staff.employeePortalEnabled)) && section !== 'attendance' && section !== 'overview' && section !== 'projects' && section !== 'employees' && section !== 'deployed-employees' && !letterTab && section !== 'agreements' && section !== 'experience' && section !== 'letterhead' && section !== 'payslips' && section !== 'performance' && !((section === 'templates' || section === 'audit') && !isSoon(section) && staff.role === 'admin') && !(section === 'reports' && !isSoon(section)) && (section !== 'government' || sectionQuery === 'records=1') && <div className="page-head"><div><p className="eyebrow">HR &amp; Operations</p><h1>{title}</h1></div>
         </div>}
         {error && <div className="error" role="alert">{error} {registerPath
           ? <button onClick={() => void reload()}>Refresh records</button>
@@ -569,7 +569,7 @@ function Workspace({ user, staff, onSignOut }: { user: User; staff: PortalSessio
             else setArchived(await api<ModuleRecord>(user, '/modules/' + record.module + '/' + record.id + '/record'));
           })}/>}
         {ready.has(section) && section !== 'overview' && !canRead && <p role="alert" className="error">This register is restricted to HR staff and administrators.</p>}
-        {isSoon(jioFiberOffer ? 'agreements' : section) && <ComingSoon title={letterTab?.label ?? title}/>}
+        {sectionHeld && <ComingSoon title={letterTab?.label ?? title} showOverviewLink={staff.role !== 'tl'}/>}
         {section === 'employees' && canRead && !isSoon('employees') && <div className="staff-employees-page">
           <div className="module-intro employee-intro"><div><h1>Employees &amp; Onboarding</h1>
             <p>Add personnel records, configure On-Roll or Target-Based pay, and prepare offer letters.</p></div>
@@ -765,7 +765,7 @@ function Workspace({ user, staff, onSignOut }: { user: User; staff: PortalSessio
         {section === 'settings' && <ChangePassword user={user}/>}
         {section === 'settings' && staff.role === 'admin' && <EmployeePortalSettings user={user} employeeAccessEnabled={Boolean(staff.employeePortalEnabled)}/>}
         {section === 'deployed-employees' && !isSoon(section) && staff.role === 'admin' && <Suspense fallback={<SkeletonTable columns={8}/>}><DeployedEmployees user={user}/></Suspense>}
-        {((isModule(section) && section !== 'reports') || jioFiberOffer) && !isSoon(jioFiberOffer ? 'agreements' : section) && <ModuleRegister key={section + sectionQuery} templateEditingHeld={isSoon('templates')} module={jioFiberOffer || (section === 'government' && sectionQuery !== 'records=1' && canReadModule('agreements', staff.role)) ? 'agreements' : section as ModuleRecord['module']} jioFiberOffer={jioFiberOffer} governmentOnly={section === 'government' && sectionQuery !== 'records=1' && canReadModule('agreements', staff.role)} user={user} staff={staff} openNewProject={section === 'projects' && new URLSearchParams(sectionQuery).get('new') === '1'} queue={new URLSearchParams(sectionQuery).get('states') ?? ''} documentHistory={['history', 'voided'].includes(new URLSearchParams(sectionQuery).get('view') ?? '')}/>}
+        {((isModule(section) && section !== 'reports') || jioFiberOffer) && !sectionHeld && <ModuleRegister key={section + sectionQuery} templateEditingHeld={isSoon('templates')} module={jioFiberOffer || (section === 'government' && sectionQuery !== 'records=1' && canReadModule('agreements', staff.role)) ? 'agreements' : section as ModuleRecord['module']} jioFiberOffer={jioFiberOffer} governmentOnly={section === 'government' && sectionQuery !== 'records=1' && canReadModule('agreements', staff.role)} user={user} staff={staff} openNewProject={section === 'projects' && new URLSearchParams(sectionQuery).get('new') === '1'} queue={new URLSearchParams(sectionQuery).get('states') ?? ''} documentHistory={['history', 'voided'].includes(new URLSearchParams(sectionQuery).get('view') ?? '')}/>}
         {documentChooser && <EmployeeDocumentChooser {...documentChooser} onClose={() => setDocumentChooser(null)}/>}
         {archived && <ModuleDocument user={user} staff={staff} record={archived} previewOnly onClose={() => setArchived(null)}/>}
         {selected && <DocumentViewer key={selected.id + (selected.voidedAt ?? '')} offer={selected} staff={staff} pdf={pdf} busy={busy} error={error} previewOnly={offerPreviewOnly}

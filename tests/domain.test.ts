@@ -152,9 +152,9 @@ test('held sections are refused for every role, other addresses stay open', () =
   assert.equal(sectionOfRequest('/api/employees/DEMO-001', 'GET'), 'employees');
   assert.equal(sectionOfRequest('/api/overview', 'GET'), null);
   for (const method of ['GET', 'POST']) {
-    for (const path of ['/api/modules/political-survey-telecaller', '/api/modules/deployed-employees',
+    for (const path of ['/api/modules/field-survey', '/api/modules/political-survey-telecaller', '/api/modules/deployed-employees',
       '/api/modules/deployed-employees/123', '/api/modules/performance', '/api/leave-requests', '/api/leave-policy']) {
-      assert.doesNotThrow(() => blockIfSoon(env, path, method, comingSoon));
+      assert.throws(() => blockIfSoon(env, path, method, comingSoon), /coming soon/i);
     }
   }
   const held = ['political-survey-telecaller', 'credentials', 'performance', 'reports',
@@ -249,7 +249,10 @@ function stand_in(beforeBatch?: () => Promise<void>) {
       throw error;
     }
   }
-  return { sqlite, env: { DB: { prepare, batch } } as unknown as Env };
+  return { sqlite, env: {
+    DB: { prepare, batch }, LOCAL_DEMO: 'true', FIREBASE_PROJECT_ID: 'demo-ah-tests',
+    FIREBASE_AUTH_EMULATOR: 'http://127.0.0.1:9191',
+  } as unknown as Env };
 }
 test('Activity log entries older than 30 days are deleted from the database, newer ones stay', async () => {
   const { sqlite, env } = stand_in();
@@ -542,6 +545,7 @@ for (const retry of ['manual retry', 'maintenance']) {
 test('manual offer issuance waits for the browser PDF archive before adding an employee', async () => {
   const { applyOfferAction, offersCollection } = await import('../worker/offers');
   const { env } = stand_in();
+  env.LOCAL_DEMO = 'false';
   env.FIREBASE_PROJECT_ID = 'demo-ah-portal';
   env.OFFER_ISSUANCE_ENABLED = 'true';
   const db = database(env);
